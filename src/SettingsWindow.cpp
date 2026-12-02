@@ -15,9 +15,9 @@ namespace {
 constexpr wchar_t kClass[] = L"snowystarrSettings";
 constexpr DWORD kStyle = WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX;
 constexpr float kClientW = 720.0f;  // DIPs
-constexpr float kClientH = 878.0f;
+constexpr float kClientH = 970.0f;
 constexpr float kMargin = 26.0f;
-constexpr float kSliderLabelW = 80.0f;  // a slider's label (wide enough for "Scenery size"); its track starts 10 DIP on
+constexpr float kSliderLabelW = 92.0f;  // a slider's label (wide enough for "Scenery size" / "Розмір декору"); its track starts 10 DIP on
 
 constexpr float kPreviewTop = 16.0f;
 constexpr float kPreviewH = 150.0f;
@@ -26,7 +26,7 @@ constexpr float kPreviewDesk = 1920.0f;   // DIP: the desktop whose drape of lig
 
 constexpr float kTabsTop = kPreviewTop + kPreviewH + 12.0f;
 constexpr float kTabsH = 32.0f;
-constexpr float kTabW = 112.0f;                         // each of Snow and Lights
+constexpr float kTabW = 118.0f;                         // each of Snow and Lights
 constexpr float kPageTop = kTabsTop + kTabsH + 14.0f;  // where each tab's controls start
 
 constexpr int kTileCols = 10;
@@ -52,23 +52,27 @@ constexpr float kWireW = 2.0f;
 enum Id : int {
     kIdTile = 100,  // + FlakeKind
     kIdAmount = 200, kIdSpeed, kIdSize, kIdWind, kIdGusts, kIdDrift, kIdTreeAmount, kIdSnowmanAmount,
-    kIdLightSpeed, kIdLightSize, kIdLightGlow, kIdScenerySize,
+    kIdLightSpeed, kIdLightSize, kIdLightGlow, kIdScenerySize, kIdWindowDrift, kIdWindowShake,
     kIdColor = 300,  // + SnowColor
     kIdPause = 400, kIdMouse, kIdShadow, kIdFullscreen, kIdMonitors, kIdStartup, kIdBehind, kIdTrees, kIdSnowmen,
     kIdLights,
     kIdClear = 500, kIdDefaults, kIdDone, kIdAllFlakes, kIdDefaultFlakes, kIdCredit, kIdHang, kIdClearStrands,
-    kIdTab = 600,         // + Tab
-    kIdBulb = 700,        // + BulbType
-    kIdLightColor = 800,  // + LightColors
-    kIdAnimation = 900,   // + LightAnimation
-    kIdWire = 1000,       // + WireColor
-    kIdLayout = 1100,     // + LightLayout
+    kIdTab = 600,            // + Tab
+    kIdBulb = 700,           // + BulbType
+    kIdLightColor = 800,     // + LightColors
+    kIdAnimation = 900,      // + LightAnimation
+    kIdWire = 1000,          // + WireColor
+    kIdLayout = 1100,        // + LightLayout
+    kIdWindowSnowMode = 1200,  // + WindowSnowMode
+    kIdLanguage = 1300,      // + Language
 };
 
 constexpr int kLightColorCount = static_cast<int>(LightColors::Count);
 constexpr int kAnimationCount = static_cast<int>(LightAnimation::Count);
 constexpr int kWireCount = static_cast<int>(WireColor::Count);
 constexpr int kLayoutCount = static_cast<int>(LightLayout::Count);
+constexpr int kWindowSnowModeCount = static_cast<int>(WindowSnowMode::Count);
+constexpr int kLanguageCount = static_cast<int>(Language::Count);
 
 // Tiles and chips that make one tab stop, the arrow keys moving between them.
 struct Group {
@@ -82,6 +86,8 @@ constexpr Group kGroups[] = {
     {kIdAnimation, kAnimationCount, kAnimationCount},
     {kIdWire, kWireCount, kWireCount},
     {kIdLayout, kLayoutCount, kLayoutCount},
+    {kIdWindowSnowMode, kWindowSnowModeCount, kWindowSnowModeCount},
+    {kIdLanguage, kLanguageCount, kLanguageCount},
 };
 
 const Group* GroupOf(int id) {
@@ -193,76 +199,103 @@ D2D1_COLOR_F SystemAccent(bool dark) {
 
 float Luma(const D2D1_COLOR_F& c) { return 0.2126f * c.r + 0.7152f * c.g + 0.0722f * c.b; }
 
+const wchar_t* WindowTitle() {
+    return Tr(SNOWYSTARR_APP_NAME L" settings", SNOWYSTARR_APP_NAME L" — налаштування");
+}
+
+const wchar_t* UkPlural(size_t n, const wchar_t* one, const wchar_t* few, const wchar_t* many) {
+    const size_t mod100 = n % 100;
+    const size_t mod10 = n % 10;
+    if (mod10 == 1 && mod100 != 11) return one;
+    if (mod10 >= 2 && mod10 <= 4 && (mod100 < 12 || mod100 > 14)) return few;
+    return many;
+}
+
 // Descriptions for slider values.
 const wchar_t* AmountText(int v) {
-    if (v < 20) return L"Flurries";
-    if (v < 38) return L"Light";
-    if (v < 58) return L"Moderate";
-    if (v < 85) return L"Heavy";
-    return L"Blizzard";
+    if (v < 20) return Tr(L"Flurries", L"Окремі");
+    if (v < 38) return Tr(L"Light", L"Легкий");
+    if (v < 58) return Tr(L"Moderate", L"Помірний");
+    if (v < 85) return Tr(L"Heavy", L"Сильний");
+    return Tr(L"Blizzard", L"Завірюха");
 }
 const wchar_t* SpeedText(int v) {
-    if (v < 15) return L"Drifting";
-    if (v < 38) return L"Slow";
-    if (v < 63) return L"Normal";
-    if (v < 85) return L"Fast";
-    return L"Very fast";
+    if (v < 15) return Tr(L"Drifting", L"Повільно");
+    if (v < 38) return Tr(L"Slow", L"Неспішно");
+    if (v < 63) return Tr(L"Normal", L"Звичайна");
+    if (v < 85) return Tr(L"Fast", L"Швидка");
+    return Tr(L"Very fast", L"Дуже швидка");
 }
 const wchar_t* SizeText(int v) {
-    if (v < 15) return L"Tiny";
-    if (v < 38) return L"Small";
-    if (v < 63) return L"Medium";
-    if (v < 85) return L"Large";
-    return L"Huge";
+    if (v < 15) return Tr(L"Tiny", L"Крихітний");
+    if (v < 38) return Tr(L"Small", L"Малий");
+    if (v < 63) return Tr(L"Medium", L"Середній");
+    if (v < 85) return Tr(L"Large", L"Великий");
+    return Tr(L"Huge", L"Величезний");
 }
 std::wstring WindText(int v) {
     int a = std::abs(v);
-    if (a < 6) return L"Calm";
-    const wchar_t* name = a < 40 ? L"Breeze" : (a < 75 ? L"Windy" : L"Gale");
+    if (a < 6) return Tr(L"Calm", L"Штиль");
+    const wchar_t* name = a < 40 ? Tr(L"Breeze", L"Легкий")
+                                 : (a < 75 ? Tr(L"Windy", L"Вітряно") : Tr(L"Gale", L"Шторм"));
     return std::wstring(v < 0 ? L"← " : L"") + name + (v > 0 ? L" →" : L"");
 }
 const wchar_t* GustText(int v) {
-    if (v < 8) return L"Steady";
-    if (v < 40) return L"Gentle";
-    if (v < 75) return L"Gusty";
-    return L"Stormy";
+    if (v < 8) return Tr(L"Steady", L"Рівний");
+    if (v < 40) return Tr(L"Gentle", L"Легкі");
+    if (v < 75) return Tr(L"Gusty", L"Поривчастий");
+    return Tr(L"Stormy", L"Штормовий");
 }
 const wchar_t* DriftText(int v) {
-    if (v <= 0) return L"Off";
-    if (v < 40) return L"Dusting";
-    if (v < 75) return L"Drifts";
-    if (v < 130) return L"Deep";
-    return L"Snowbanks";
+    if (v <= 0) return Tr(L"Off", L"Вимк.");
+    if (v < 40) return Tr(L"Dusting", L"Припорошено");
+    if (v < 75) return Tr(L"Drifts", L"Замети");
+    if (v < 130) return Tr(L"Deep", L"Глибокі");
+    return Tr(L"Snowbanks", L"Кучугури");
+}
+const wchar_t* WindowDriftText(int v) {
+    if (v <= 0) return Tr(L"Off", L"Вимк.");
+    if (v < 35) return Tr(L"Dusting", L"Легкий");
+    if (v < 65) return Tr(L"Moderate", L"Середній");
+    if (v < 90) return Tr(L"Deep", L"Глибокий");
+    return Tr(L"Heavy", L"Рясний");
+}
+const wchar_t* WindowShakeText(int v) {
+    if (v <= 0) return Tr(L"Stays put", L"Не осипається");
+    if (v < 35) return Tr(L"Sticks tight", L"Тримається");
+    if (v < 70) return Tr(L"Normal", L"Звичайно");
+    if (v < 90) return Tr(L"Loose", L"Легко");
+    return Tr(L"Very loose", L"Дуже легко");
 }
 const wchar_t* TreeText(int v) {
-    if (v < 20) return L"A few";
-    if (v < 50) return L"Some";
-    if (v < 85) return L"Lots";
-    return L"A forest";
+    if (v < 20) return Tr(L"A few", L"Кілька");
+    if (v < 50) return Tr(L"Some", L"Трохи");
+    if (v < 85) return Tr(L"Lots", L"Багато");
+    return Tr(L"A forest", L"Цілий ліс");
 }
 std::wstring SceneryText(int v) {
-    if (v <= 100) return L"Normal";
+    if (v <= 100) return Tr(L"Normal", L"Звичайний");
     return std::to_wstring(v) + L"%";
 }
 const wchar_t* SnowmanText(int v) {
-    if (v < 15) return L"One";
-    if (v < 50) return L"Some";
-    if (v < 85) return L"Lots";
-    return L"A crowd";
+    if (v < 15) return Tr(L"One", L"Один");
+    if (v < 50) return Tr(L"Some", L"Кілька");
+    if (v < 85) return Tr(L"Lots", L"Багато");
+    return Tr(L"A crowd", L"Юрба");
 }
 const wchar_t* LightSpeedText(int v) {
-    if (v < 15) return L"Very slow";
-    if (v < 38) return L"Slow";
-    if (v < 63) return L"Normal";
-    if (v < 85) return L"Fast";
-    return L"Very fast";
+    if (v < 15) return Tr(L"Very slow", L"Дуже повільно");
+    if (v < 38) return Tr(L"Slow", L"Повільно");
+    if (v < 63) return Tr(L"Normal", L"Звичайна");
+    if (v < 85) return Tr(L"Fast", L"Швидка");
+    return Tr(L"Very fast", L"Дуже швидка");
 }
 const wchar_t* GlowText(int v) {
-    if (v <= 0) return L"None";
-    if (v < 25) return L"Faint";
-    if (v < 50) return L"Soft";
-    if (v < 80) return L"Bright";
-    return L"Dazzling";
+    if (v <= 0) return Tr(L"None", L"Немає");
+    if (v < 25) return Tr(L"Faint", L"Слабке");
+    if (v < 50) return Tr(L"Soft", L"М'яке");
+    if (v < 80) return Tr(L"Bright", L"Яскраве");
+    return Tr(L"Dazzling", L"Сліпуче");
 }
 
 // Radius at which a kind is drawn in its tile, so the picker hints at the
@@ -322,9 +355,14 @@ D2D1_COLOR_F WireRgb(WireColor w) {
     }
 }
 
-const wchar_t* LightColorLabel(LightColors c) { return c == LightColors::Custom ? L"Custom…" : LightColorsName(c); }
+const wchar_t* LightColorLabel(LightColors c) {
+    return c == LightColors::Custom ? Tr(L"Custom…", L"Власний…") : LightColorsName(c);
+}
 
-const wchar_t* LayoutLabel(LightLayout l) { return l == LightLayout::AcrossTop ? L"Across the top" : L"My strands"; }
+const wchar_t* LayoutLabel(LightLayout l) {
+    return l == LightLayout::AcrossTop ? Tr(L"Across the top", L"Уздовж верхнього краю")
+                                       : Tr(L"My strands", L"Мої гірлянди");
+}
 
 // The strands in the layout cards' pictures (kStrandIconW x kStrandIconH DIP):
 // hooks as fractions of the picture, and how far each span sags.
@@ -408,7 +446,7 @@ HRESULT SettingsWindow::CreateDeviceIndependent() {
     }
     auto make = [&](ComPtr<IDWriteTextFormat>& out, float size, DWRITE_FONT_WEIGHT weight, DWRITE_TEXT_ALIGNMENT align) {
         if (FAILED(dwrite_->CreateTextFormat(family, nullptr, weight, DWRITE_FONT_STYLE_NORMAL,
-                                             DWRITE_FONT_STRETCH_NORMAL, size, L"en-us", &out)))
+                                             DWRITE_FONT_STRETCH_NORMAL, size, L"", &out)))
             return;
         out->SetTextAlignment(align);
         out->SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_CENTER);
@@ -426,15 +464,7 @@ HRESULT SettingsWindow::CreateDeviceIndependent() {
     make(fmtButton_, 13.0f, DWRITE_FONT_WEIGHT_NORMAL, DWRITE_TEXT_ALIGNMENT_CENTER);
     make(fmtChip_, 12.0f, DWRITE_FONT_WEIGHT_NORMAL, DWRITE_TEXT_ALIGNMENT_CENTER);
 
-    // The Lights tab sizes its chips to their words.
-    for (int i = 0; i < kLightColorCount; ++i)
-        lightColorW_[i] = Measure(LightColorLabel(static_cast<LightColors>(i)), fmtChip_.Get());
-    for (int i = 0; i < kAnimationCount; ++i)
-        animationW_[i] = Measure(LightAnimationName(static_cast<LightAnimation>(i)), fmtChip_.Get());
-    for (int i = 0; i < kWireCount; ++i) wireW_[i] = Measure(WireColorName(static_cast<WireColor>(i)), fmtChip_.Get());
-    showLightsW_ = Measure(L"Show lights", fmtBody_.Get());
-    lightsTitleW_ = Measure(L"Holiday lights", fmtSection_.Get());
-    strandsTitleW_ = Measure(L"Strands", fmtSection_.Get());
+    MeasureLabels();
 
     previewRect_ = Rect(kMargin - 10.0f, kPreviewTop, kClientW - 2.0f * (kMargin - 10.0f), kPreviewH);
     factory_->CreateRoundedRectangleGeometry(D2D1::RoundedRect(previewRect_, 8.0f, 8.0f), &previewClip_);
@@ -450,6 +480,24 @@ HRESULT SettingsWindow::CreateDeviceIndependent() {
         if (FAILED(sink->Close())) strandWires_[l].Reset();
     }
     return S_OK;
+}
+
+void SettingsWindow::MeasureLabels() {
+    if (!dwrite_ || !fmtChip_) return;
+    // Chip rows size themselves to their words.
+    for (int i = 0; i < kWindowSnowModeCount; ++i)
+        windowModeW_[i] = Measure(WindowSnowModeName(static_cast<WindowSnowMode>(i)), fmtChip_.Get());
+    for (int i = 0; i < kLanguageCount; ++i)
+        languageW_[i] = Measure(LanguageName(static_cast<Language>(i)), fmtChip_.Get());
+    for (int i = 0; i < kLightColorCount; ++i)
+        lightColorW_[i] = Measure(LightColorLabel(static_cast<LightColors>(i)), fmtChip_.Get());
+    for (int i = 0; i < kAnimationCount; ++i)
+        animationW_[i] = Measure(LightAnimationName(static_cast<LightAnimation>(i)), fmtChip_.Get());
+    for (int i = 0; i < kWireCount; ++i) wireW_[i] = Measure(WireColorName(static_cast<WireColor>(i)), fmtChip_.Get());
+    snowTitleW_ = Measure(Tr(L"Snowflakes", L"Сніжинки"), fmtSection_.Get());
+    showLightsW_ = Measure(Tr(L"Show lights", L"Показати гірлянду"), fmtBody_.Get());
+    lightsTitleW_ = Measure(Tr(L"Holiday lights", L"Святкова гірлянда"), fmtSection_.Get());
+    strandsTitleW_ = Measure(Tr(L"Strands", L"Гірлянди"), fmtSection_.Get());
 }
 
 float SettingsWindow::Measure(const wchar_t* s, IDWriteTextFormat* fmt) const {
@@ -501,6 +549,8 @@ void SettingsWindow::ApplyTheme() {
 
 void SettingsWindow::Show(const Settings& s) {
     settings_ = s;
+    SetUiLanguage(settings_.language);
+    MeasureLabels();
     startWithWindows_ = IsStartWithWindows();
     if (!hwnd_) {
         static bool registered = false;
@@ -532,7 +582,7 @@ void SettingsWindow::Show(const Settings& s) {
             return RECT{x, y, x + size.cx, y + size.cy};
         };
         RECT rc = place(mon, dpi);
-        hwnd_ = CreateWindowExW(0, kClass, SNOWYSTARR_APP_NAME L" settings", kStyle, rc.left, rc.top, rc.right - rc.left,
+        hwnd_ = CreateWindowExW(0, kClass, WindowTitle(), kStyle, rc.left, rc.top, rc.right - rc.left,
                                 rc.bottom - rc.top, nullptr, nullptr, instance_, this);
         if (!hwnd_) return;
         dpi_ = GetDpiForWindow(hwnd_);
@@ -553,8 +603,9 @@ void SettingsWindow::Show(const Settings& s) {
         wchar_t snap[MAX_PATH];
         if (GetEnvironmentVariableW(L"SNOWYSTARR_SNAPSHOT", snap, MAX_PATH) > 0) snapshotPath_ = snap;
 #endif
-    } else if (IsIconic(hwnd_) && !hidden_) {
-        ShowWindow(hwnd_, SW_RESTORE);
+    } else {
+        SetWindowTextW(hwnd_, WindowTitle());
+        if (IsIconic(hwnd_) && !hidden_) ShowWindow(hwnd_, SW_RESTORE);
     }
     // With the colour picker up, bring that forward instead of the disabled owner.
     // (Put away while lights are hung, it waits for SetHidden(false).)
@@ -618,7 +669,13 @@ void SettingsWindow::Cloak(bool on) {
 void SettingsWindow::Update(const Settings& s) {
     if (s == settings_) return;
     bool shadowChanged = s.shadow != settings_.shadow;
+    bool langChanged = s.language != settings_.language;
     settings_ = s;
+    if (langChanged) {
+        SetUiLanguage(settings_.language);
+        MeasureLabels();
+        if (hwnd_) SetWindowTextW(hwnd_, WindowTitle());
+    }
     if (preview_) preview_->SetParams(PreviewParams());
     (void)shadowChanged;  // the atlas is rebuilt lazily in Render()
 }
@@ -970,6 +1027,8 @@ HRESULT SettingsWindow::RenderSnapshot(const Settings& s, const Snapshot& shot, 
     SettingsWindow w(nullptr, nullptr);
     if (!w.factory_ || !w.dwrite_ || !w.wic_) return E_FAIL;
     w.settings_ = s;
+    SetUiLanguage(s.language);
+    w.MeasureLabels();
     w.scale_ = Clamp(shot.scale, 0.5f, 4.0f);
     w.theme_ = MakeTheme(shot.dark);
     w.tab_ = shot.tab;
@@ -1188,7 +1247,7 @@ void SettingsWindow::GroupStop(int selectedId) { order_.push_back(SameGroup(focu
 
 bool SettingsWindow::Slider(int id, float x, float y, float w, const wchar_t* label, int& value, int lo, int hi,
                             bool bipolar, const wchar_t* valueText) {
-    const float labelW = kSliderLabelW, valueW = 84.0f;
+    const float labelW = kSliderLabelW, valueW = 90.0f;
     const float tx0 = x + labelW + 10.0f, tx1 = x + w - valueW - 8.0f;
     const D2D1_RECT_F hit = {tx0 - 10.0f, y - 15.0f, tx1 + 10.0f, y + 15.0f};
     const float span = static_cast<float>(hi - lo);
@@ -1449,7 +1508,7 @@ void SettingsWindow::TabBar(float y) {
     const D2D1_COLOR_F well = theme_.dark ? Mix(theme_.bg, Rgb(0x000000), 0.3f) : Mix(theme_.bg, Rgb(0x000000), 0.045f);
     Fill(bar, 8.0f, well);
     Stroke(bar, 8.0f, Mix(theme_.border, well, 0.4f), 1.0f);
-    const wchar_t* names[] = {L"Snow", L"Lights"};
+    const wchar_t* names[] = {Tr(L"Snow", L"Сніг"), Tr(L"Lights", L"Гірлянда")};
     for (int i = 0; i < 2; ++i) {
         const Tab tab = static_cast<Tab>(i);
         const bool selected = tab == tab_;
@@ -1465,23 +1524,41 @@ void SettingsWindow::TabBar(float y) {
             Fill(r, 5.0f, Mix(well, theme_.text, held ? 0.04f : 0.07f));
         }
         const D2D1_COLOR_F ink = selected ? theme_.text : (hovered ? Mix(theme_.subtext, theme_.text, 0.5f) : theme_.subtext);
-        const float cx = (r.left + r.right) * 0.5f, cy = (r.top + r.bottom) * 0.5f - 1.0f;
-        TabIcon(tab, cx - 20.0f, cy, selected ? theme_.accent : ink);
-        Text(names[i], Rect(cx - 8.0f, r.top, kTabW * 0.5f, r.bottom - r.top - 2.0f), fmtBody_.Get(), ink);
+        const float cy = (r.top + r.bottom) * 0.5f - 1.0f;
+        const float textW = Measure(names[i], fmtBody_.Get());
+        const float iconGap = 12.0f;
+        const float contentW = 6.5f + iconGap + textW;
+        const float iconCx = (r.left + r.right - contentW) * 0.5f + 6.5f;
+        TabIcon(tab, iconCx, cy, selected ? theme_.accent : ink);
+        Text(names[i], Rect(iconCx + iconGap, r.top, textW + 4.0f, r.bottom - r.top - 2.0f), fmtBody_.Get(), ink);
         FocusRing(kIdTab + i, r, 6.0f);
     }
     GroupStop(kIdTab + static_cast<int>(tab_));
 
     const Settings& s = settings_;
-    const wchar_t* caption = L"Preview • move the mouse through the snow";
-    // The preview keeps the usual scenery size (see PreviewParams), so while that slider is held, hovered or
-    // focused, the caption says where it shows. (hot_ is reset by now: wheelSlider_ still holds the slider
-    // hovered last frame.)
+    const wchar_t* caption = Tr(L"Preview • move the mouse through the snow",
+                                L"Перегляд • проведіть мишею крізь сніг");
+    // The preview keeps the usual scenery size (see PreviewParams), and has no
+    // desktop windows, so while those controls are active/hovered/focused, say where they show.
     const bool scenerySlider = active_ == kIdScenerySize || wheelSlider_ == kIdScenerySize ||
                                (focusVisible_ && focus_ == kIdScenerySize);
-    if (tab_ == Tab::Snow && s.paused) caption = L"Preview • snow is paused on the desktop";
-    else if (tab_ == Tab::Snow && scenerySlider) caption = L"Preview • scenery size shows on your desktop";
-    else if (tab_ == Tab::Lights) caption = !s.lights ? L"Preview • the lights are off" : L"Preview • brush the lights with the mouse";
+    const bool winSnowCtrl = active_ == kIdWindowDrift || active_ == kIdWindowShake ||
+                             wheelSlider_ == kIdWindowDrift || wheelSlider_ == kIdWindowShake ||
+                             SameGroup(active_, kIdWindowSnowMode) ||
+                             (focusVisible_ && (focus_ == kIdWindowDrift || focus_ == kIdWindowShake ||
+                                                SameGroup(focus_, kIdWindowSnowMode)));
+    if (tab_ == Tab::Snow && s.paused)
+        caption = Tr(L"Preview • snow is paused on the desktop", L"Перегляд • сніг на паузі");
+    else if (tab_ == Tab::Snow && scenerySlider)
+        caption = Tr(L"Preview • scenery size shows on your desktop",
+                     L"Перегляд • розмір декору видно на робочому столі");
+    else if (tab_ == Tab::Snow && winSnowCtrl)
+        caption = Tr(L"Preview • window snow shows on your desktop",
+                     L"Перегляд • сніг на вікнах видно на робочому столі");
+    else if (tab_ == Tab::Lights)
+        caption = !s.lights ? Tr(L"Preview • the lights are off", L"Перегляд • гірлянду вимкнено")
+                            : Tr(L"Preview • brush the lights with the mouse",
+                                 L"Перегляд • торкніться гірлянди мишею");
     Text(caption, Rect(bar.right + 16.0f, y, kClientW - kMargin - bar.right - 16.0f, kTabsH), fmtValue_.Get(),
          theme_.subtext);
 }
@@ -1489,11 +1566,12 @@ void SettingsWindow::TabBar(float y) {
 void SettingsWindow::SnowPage(Settings& s, float y) {
     // --- Snowflakes -------------------------------------------------------
     // The links sit above the grid, so they come first in the tab order.
-    if (Link(kIdAllFlakes, Rect(kClientW - kMargin - 170.0f, y, 70.0f, 24.0f), L"Select all")) {
+    if (Link(kIdAllFlakes, Rect(kClientW - kMargin - 204.0f, y, 86.0f, 24.0f), Tr(L"Select all", L"Обрати всі"))) {
         s.flakeMask = kAllFlakesMask;
         Changed();
     }
-    if (Link(kIdDefaultFlakes, Rect(kClientW - kMargin - 90.0f, y, 90.0f, 24.0f), L"Recommended")) {
+    if (Link(kIdDefaultFlakes, Rect(kClientW - kMargin - 108.0f, y, 108.0f, 24.0f),
+             Tr(L"Recommended", L"Рекомендовані"))) {
         s.flakeMask = kDefaultFlakeMask;
         Changed();
     }
@@ -1513,10 +1591,10 @@ void SettingsWindow::SnowPage(Settings& s, float y) {
     }
     // One tab stop for the grid: the focused tile, else the first. Arrow keys move within it.
     GroupStop(kIdTile);
-    Text(L"Snowflakes", Rect(kMargin, y, 120.0f, 24.0f), fmtSection_.Get(), theme_.text);
+    Text(Tr(L"Snowflakes", L"Сніжинки"), Rect(kMargin, y, snowTitleW_ + 4.0f, 24.0f), fmtSection_.Get(), theme_.text);
     std::wstring hint = hoveredTile_ >= 0 ? FlakeKindName(static_cast<FlakeKind>(hoveredTile_))
-                                          : L"Pick the designs that fall";
-    Text(hint.c_str(), Rect(kMargin + 104.0f, y, 300.0f, 24.0f), fmtSmall_.Get(), theme_.subtext);
+                                          : Tr(L"Pick the designs that fall", L"Оберіть форми сніжинок");
+    Text(hint.c_str(), Rect(kMargin + snowTitleW_ + 16.0f, y, 320.0f, 24.0f), fmtSmall_.Get(), theme_.subtext);
 
     // --- Sliders ----------------------------------------------------------
     y += 30.0f + 2.0f * kTile + kTileGap + 14.0f;
@@ -1525,28 +1603,35 @@ void SettingsWindow::SnowPage(Settings& s, float y) {
     const float colW = (kClientW - 2.0f * kMargin - 24.0f) * 0.5f;
     const float x2 = kMargin + colW + 24.0f;
     const std::wstring wind = WindText(s.wind);
-    if (Slider(kIdAmount, kMargin, y, colW, L"Amount", s.amount, 0, 100, false, AmountText(s.amount))) Changed();
-    if (Slider(kIdWind, x2, y, colW, L"Wind", s.wind, -100, 100, true, wind.c_str())) Changed();
+    if (Slider(kIdAmount, kMargin, y, colW, Tr(L"Amount", L"Кількість"), s.amount, 0, 100, false, AmountText(s.amount)))
+        Changed();
+    if (Slider(kIdWind, x2, y, colW, Tr(L"Wind", L"Вітер"), s.wind, -100, 100, true, wind.c_str())) Changed();
     y += 38.0f;
-    if (Slider(kIdSpeed, kMargin, y, colW, L"Speed", s.speed, 0, 100, false, SpeedText(s.speed))) Changed();
-    if (Slider(kIdGusts, x2, y, colW, L"Gusts", s.gusts, 0, 100, false, GustText(s.gusts))) Changed();
+    if (Slider(kIdSpeed, kMargin, y, colW, Tr(L"Speed", L"Швидкість"), s.speed, 0, 100, false, SpeedText(s.speed)))
+        Changed();
+    if (Slider(kIdGusts, x2, y, colW, Tr(L"Gusts", L"Пориви"), s.gusts, 0, 100, false, GustText(s.gusts))) Changed();
     y += 38.0f;
-    if (Slider(kIdSize, kMargin, y, colW, L"Size", s.size, 0, 100, false, SizeText(s.size))) Changed();
-    if (Slider(kIdDrift, x2, y, colW, L"Drifts", s.drift, 0, 200, false, DriftText(s.drift))) Changed();
+    if (Slider(kIdSize, kMargin, y, colW, Tr(L"Size", L"Розмір"), s.size, 0, 100, false, SizeText(s.size))) Changed();
+    if (Slider(kIdDrift, x2, y, colW, Tr(L"Drifts", L"Замети"), s.drift, 0, 200, false, DriftText(s.drift))) Changed();
     y += 38.0f;
-    if (Slider(kIdTreeAmount, kMargin, y, colW, L"Trees", s.treeAmount, 0, 100, false, TreeText(s.treeAmount))) Changed();
-    if (Slider(kIdSnowmanAmount, x2, y, colW, L"Snowmen", s.snowmanAmount, 0, 100, false, SnowmanText(s.snowmanAmount)))
+    if (Slider(kIdTreeAmount, kMargin, y, colW, Tr(L"Trees", L"Ялинки"), s.treeAmount, 0, 100, false,
+               TreeText(s.treeAmount)))
+        Changed();
+    if (Slider(kIdSnowmanAmount, x2, y, colW, Tr(L"Snowmen", L"Сніговики"), s.snowmanAmount, 0, 100, false,
+               SnowmanText(s.snowmanAmount)))
         Changed();
     y += 38.0f;
     // The drift, trees and snowmen together: bigger for high-resolution screens.
     const std::wstring scenery = SceneryText(s.scenerySize);
-    if (Slider(kIdScenerySize, kMargin, y, colW, L"Scenery size", s.scenerySize, 100, 300, false, scenery.c_str()))
+    if (Slider(kIdScenerySize, kMargin, y, colW, Tr(L"Scenery size", L"Розмір декору"), s.scenerySize, 100, 300, false,
+               scenery.c_str()))
         Changed();
 
     // --- Colour -------------------------------------------------------------
     y += 30.0f;
-    Text(L"Color", Rect(kMargin, y, 62.0f, 32.0f), fmtBody_.Get(), theme_.text);
-    const wchar_t* colorNames[] = {L"White", L"Ice blue", L"Rainbow", L"Custom…"};
+    Text(Tr(L"Color", L"Колір"), Rect(kMargin, y, 62.0f, 32.0f), fmtBody_.Get(), theme_.text);
+    const wchar_t* colorNames[] = {Tr(L"White", L"Білий"), Tr(L"Ice blue", L"Крижаний"), Tr(L"Rainbow", L"Веселка"),
+                                   Tr(L"Custom…", L"Власний…")};
     for (int i = 0; i < static_cast<int>(SnowColor::Count); ++i) {
         D2D1_RECT_F r = Rect(kMargin + 72.0f + static_cast<float>(i) * 150.0f, y, 140.0f, 32.0f);
         SnowColor c = static_cast<SnowColor>(i);
@@ -1560,35 +1645,95 @@ void SettingsWindow::SnowPage(Settings& s, float y) {
         }
     }
 
-    // --- Switches -----------------------------------------------------------
+    // --- Window snow --------------------------------------------------------
     y += 46.0f;
     Fill(Rect(kMargin, y, kClientW - 2.0f * kMargin, 1.0f), 0.0f, theme_.border);
+    y += 14.0f;
+    Text(Tr(L"Window snow", L"Сніг на вікнах"), Rect(kMargin, y, kSliderLabelW + 4.0f, kChipH), fmtBody_.Get(),
+         theme_.text);
+    float mx = kMargin + kSliderLabelW + 10.0f;
+    for (int i = 0; i < kWindowSnowModeCount; ++i) {
+        const WindowSnowMode m = static_cast<WindowSnowMode>(i);
+        const float cw = std::max(52.0f, std::ceil(windowModeW_[i]) + 2.0f * kChipPad + 12.0f);
+        const D2D1_RECT_F r = Rect(Snap(mx), y, Snap(mx + cw) - Snap(mx), kChipH);
+        if (Chip(kIdWindowSnowMode + i, r, WindowSnowModeName(m), s.windowSnow == m, false) && s.windowSnow != m) {
+            s.windowSnow = m;
+            Changed();
+        }
+        mx += cw + kChipGap;
+    }
+    GroupStop(kIdWindowSnowMode + static_cast<int>(s.windowSnow));
+    Text(Tr(L"Move a window to shake snow off", L"Порухайте вікно, щоб струсити сніг"),
+         Rect(mx + 8.0f, y, kClientW - kMargin - mx - 8.0f, kChipH), fmtValue_.Get(), theme_.subtext);
+
+    // Turned off, the depth and shake sliders fade back (still adjustable for next time).
+    y += kChipH + 22.0f;
+    const bool dimWin = s.windowSnow == WindowSnowMode::Off;
+    if (dimWin)
+        rt_->PushLayer(D2D1::LayerParameters(D2D1::InfiniteRect(), nullptr, D2D1_ANTIALIAS_MODE_PER_PRIMITIVE,
+                                             D2D1::IdentityMatrix(), 0.5f),
+                       nullptr);
+    if (Slider(kIdWindowDrift, kMargin, y, colW, Tr(L"Depth", L"Глибина"), s.windowDrift, 0, 100, false,
+               WindowDriftText(s.windowDrift)))
+        Changed();
+    if (Slider(kIdWindowShake, x2, y, colW, Tr(L"Shake off", L"Струшування"), s.windowShake, 0, 100, false,
+               WindowShakeText(s.windowShake)))
+        Changed();
+    if (dimWin) rt_->PopLayer();
+
+    // --- Switches -----------------------------------------------------------
+    y += 28.0f;
+    Fill(Rect(kMargin, y, kClientW - 2.0f * kMargin, 1.0f), 0.0f, theme_.border);
     y += 22.0f;
-    if (Toggle(kIdPause, kMargin, y, colW, L"Pause snow", s.paused)) Changed();
-    if (Toggle(kIdMouse, x2, y, colW, L"Mouse plays with snow", s.mouse)) Changed();
+    if (Toggle(kIdPause, kMargin, y, colW, Tr(L"Pause snow", L"Пауза снігу"), s.paused)) Changed();
+    if (Toggle(kIdMouse, x2, y, colW, Tr(L"Mouse plays with snow", L"Миша взаємодіє зі снігом"), s.mouse)) Changed();
     y += 32.0f;
-    if (Toggle(kIdShadow, kMargin, y, colW, L"Outline flakes on light windows", s.shadow)) Changed();
-    if (Toggle(kIdFullscreen, x2, y, colW, L"Hide during fullscreen apps", s.pauseFullscreen)) Changed();
+    if (Toggle(kIdShadow, kMargin, y, colW, Tr(L"Outline flakes on light windows", L"Контур сніжинок на світлому"),
+               s.shadow))
+        Changed();
+    if (Toggle(kIdFullscreen, x2, y, colW, Tr(L"Hide during fullscreen apps", L"Ховати у повноекранних програмах"),
+               s.pauseFullscreen))
+        Changed();
     y += 32.0f;
-    if (Toggle(kIdMonitors, kMargin, y, colW, L"Snow on all monitors", s.allMonitors)) Changed();
-    if (Toggle(kIdBehind, x2, y, colW, L"Snow behind windows", s.behindWindows)) Changed();
+    if (Toggle(kIdMonitors, kMargin, y, colW, Tr(L"Snow on all monitors", L"Сніг на всіх моніторах"), s.allMonitors))
+        Changed();
+    if (Toggle(kIdBehind, x2, y, colW, Tr(L"Snow behind windows", L"Сніг позаду вікон"), s.behindWindows)) Changed();
     y += 32.0f;
-    if (Toggle(kIdTrees, kMargin, y, colW, L"Show trees", s.trees)) Changed();
-    if (Toggle(kIdSnowmen, x2, y, colW, L"Show snowmen", s.snowmen)) Changed();
+    if (Toggle(kIdTrees, kMargin, y, colW, Tr(L"Show trees", L"Показувати ялинки"), s.trees)) Changed();
+    if (Toggle(kIdSnowmen, x2, y, colW, Tr(L"Show snowmen", L"Показувати сніговиків"), s.snowmen)) Changed();
     y += 32.0f;
     bool startup = startWithWindows_;
     // (Only a real window changes it: a snapshot has none.)
-    if (Toggle(kIdStartup, kMargin, y, colW, L"Start with Windows", startup) && hwnd_) {
+    if (Toggle(kIdStartup, kMargin, y, colW, Tr(L"Start with Windows", L"Запускати з Windows"), startup) && hwnd_) {
         if (SetStartWithWindows(startup)) startWithWindows_ = startup;
     }
+    Text(Tr(L"Language", L"Мова"), Rect(x2, y - 12.0f, 68.0f, 24.0f), fmtBody_.Get(), theme_.text);
+    float lx = x2 + 72.0f;
+    for (int i = 0; i < kLanguageCount; ++i) {
+        const Language lang = static_cast<Language>(i);
+        const float cw = std::max(76.0f, std::ceil(languageW_[i]) + 2.0f * kChipPad + 10.0f);
+        const D2D1_RECT_F r = Rect(Snap(lx), y - 0.5f * kChipH, Snap(lx + cw) - Snap(lx), kChipH);
+        if (Chip(kIdLanguage + i, r, LanguageName(lang), s.language == lang, false) && s.language != lang) {
+            s.language = lang;
+            SetUiLanguage(lang);
+            MeasureLabels();
+            if (hwnd_) SetWindowTextW(hwnd_, WindowTitle());
+            Changed();
+        }
+        lx += cw + kChipGap;
+    }
+    GroupStop(kIdLanguage + static_cast<int>(s.language));
 }
 
 void SettingsWindow::LightsPage(Settings& s, float y) {
     // --- Bulbs --------------------------------------------------------------
     // The switch for them all sits above the bulbs, so it comes first in the tab order.
     const float showW = 52.0f + showLightsW_ + 8.0f;
-    if (Toggle(kIdLights, kClientW - kMargin - showW + 4.0f, y + 12.0f, showW, L"Show lights", s.lights)) Changed();
-    Text(L"Holiday lights", Rect(kMargin, y, lightsTitleW_ + 4.0f, 24.0f), fmtSection_.Get(), theme_.text);
+    if (Toggle(kIdLights, kClientW - kMargin - showW + 4.0f, y + 12.0f, showW,
+               Tr(L"Show lights", L"Показати гірлянду"), s.lights))
+        Changed();
+    Text(Tr(L"Holiday lights", L"Святкова гірлянда"), Rect(kMargin, y, lightsTitleW_ + 4.0f, 24.0f), fmtSection_.Get(),
+         theme_.text);
 
     // Turned off, the rest fades back (still adjustable, for the next time they go up).
     const bool dim = !s.lights;
@@ -1605,7 +1750,8 @@ void SettingsWindow::LightsPage(Settings& s, float y) {
         }
     }
     GroupStop(kIdBulb + static_cast<int>(s.bulb));
-    const wchar_t* hint = hoveredTile_ >= 0 ? BulbTypeName(static_cast<BulbType>(hoveredTile_)) : L"Pick a bulb";
+    const wchar_t* hint = hoveredTile_ >= 0 ? BulbTypeName(static_cast<BulbType>(hoveredTile_))
+                                            : Tr(L"Pick a bulb", L"Оберіть лампочку");
     Text(hint, Rect(kMargin + lightsTitleW_ + 16.0f, y, 240.0f, 24.0f), fmtSmall_.Get(), theme_.subtext);
 
     // --- Colours and pattern -------------------------------------------------
@@ -1625,7 +1771,7 @@ void SettingsWindow::LightsPage(Settings& s, float y) {
     y += 30.0f + kTile + 14.0f;
     Fill(Rect(kMargin, y, rowW, 1.0f), 0.0f, theme_.border);
     y += 14.0f;
-    Text(L"Colors", Rect(kMargin, y, 200.0f, 24.0f), fmtBody_.Get(), theme_.text);
+    Text(Tr(L"Colors", L"Кольори"), Rect(kMargin, y, 200.0f, 24.0f), fmtBody_.Get(), theme_.text);
     y += 26.0f;
     row(y, kLightColorCount, lightColorW_, kChipSwatch, [&](int i, const D2D1_RECT_F& r) {
         const LightColors c = static_cast<LightColors>(i);
@@ -1654,7 +1800,7 @@ void SettingsWindow::LightsPage(Settings& s, float y) {
     });
     GroupStop(kIdLightColor + static_cast<int>(s.lightColors));
     y += kChipH + 16.0f;
-    Text(L"Animation", Rect(kMargin, y, 200.0f, 24.0f), fmtBody_.Get(), theme_.text);
+    Text(Tr(L"Animation", L"Анімація"), Rect(kMargin, y, 200.0f, 24.0f), fmtBody_.Get(), theme_.text);
     y += 26.0f;
     row(y, kAnimationCount, animationW_, kChipPad, [&](int i, const D2D1_RECT_F& r) {
         const LightAnimation a = static_cast<LightAnimation>(i);
@@ -1671,14 +1817,18 @@ void SettingsWindow::LightsPage(Settings& s, float y) {
     y += 26.0f;
     const float colW = (rowW - 24.0f) * 0.5f;
     const float x2 = kMargin + colW + 24.0f;
-    if (Slider(kIdLightSpeed, kMargin, y, colW, L"Speed", s.lightSpeed, 0, 100, false, LightSpeedText(s.lightSpeed)))
+    if (Slider(kIdLightSpeed, kMargin, y, colW, Tr(L"Speed", L"Швидкість"), s.lightSpeed, 0, 100, false,
+               LightSpeedText(s.lightSpeed)))
         Changed();
-    if (Slider(kIdLightSize, x2, y, colW, L"Size", s.lightSize, 0, 100, false, SizeText(s.lightSize))) Changed();
+    if (Slider(kIdLightSize, x2, y, colW, Tr(L"Size", L"Розмір"), s.lightSize, 0, 100, false, SizeText(s.lightSize)))
+        Changed();
     y += 38.0f;
-    if (Slider(kIdLightGlow, kMargin, y, colW, L"Glow", s.lightGlow, 0, 100, false, GlowText(s.lightGlow))) Changed();
-    // The wire's colour, in the slider grid's last cell: chips where the track would start.
-    Text(L"Wire", Rect(x2, y - 12.0f, kSliderLabelW, 24.0f), fmtBody_.Get(), theme_.text);
-    float wx = x2 + kSliderLabelW + 10.0f;
+    if (Slider(kIdLightGlow, kMargin, y, colW, Tr(L"Glow", L"Світіння"), s.lightGlow, 0, 100, false,
+               GlowText(s.lightGlow)))
+        Changed();
+    // The wire's colour, in the slider grid's last cell.
+    Text(Tr(L"Wire", L"Дріт"), Rect(x2, y - 12.0f, 44.0f, 24.0f), fmtBody_.Get(), theme_.text);
+    float wx = x2 + 48.0f;
     for (int i = 0; i < kWireCount; ++i) {
         const WireColor w = static_cast<WireColor>(i);
         const float cw = wireW_[i] + kChipSwatch + kChipPad;
@@ -1704,8 +1854,9 @@ void SettingsWindow::LightsPage(Settings& s, float y) {
     if (any) {
         const double now = QpcSeconds();
         const bool armed = now < clearArmed_;
-        if (Link(kIdClearStrands, Rect(kClientW - kMargin - 160.0f, y, 160.0f, 24.0f),
-                 armed ? L"Click again to clear them" : L"Clear my strands")) {
+        if (Link(kIdClearStrands, Rect(kClientW - kMargin - 240.0f, y, 240.0f, 24.0f),
+                 armed ? Tr(L"Click again to clear them", L"Натисніть ще раз для очищення")
+                       : Tr(L"Clear my strands", L"Очистити мої гірлянди"))) {
             if (armed) {
                 s.strands.clear();
                 s.lightLayout = LightLayout::AcrossTop;
@@ -1716,21 +1867,29 @@ void SettingsWindow::LightsPage(Settings& s, float y) {
             }
         }
     }
-    Text(L"Strands", Rect(kMargin, y, strandsTitleW_ + 4.0f, 24.0f), fmtSection_.Get(), theme_.text);
-    Text(L"Where the lights hang", Rect(kMargin + strandsTitleW_ + 16.0f, y, 240.0f, 24.0f), fmtSmall_.Get(),
-         theme_.subtext);
+    Text(Tr(L"Strands", L"Гірлянди"), Rect(kMargin, y, strandsTitleW_ + 4.0f, 24.0f), fmtSection_.Get(), theme_.text);
+    Text(Tr(L"Where the lights hang", L"Де висить гірлянда"), Rect(kMargin + strandsTitleW_ + 16.0f, y, 240.0f, 24.0f),
+         fmtSmall_.Get(), theme_.subtext);
 
     y += 32.0f;
-    std::wstring own = L"None yet: hang your own, on hooks wherever you like";
+    std::wstring own = Tr(L"None yet: hang your own, on hooks wherever you like",
+                          L"Ще немає: розвісьте власні гірлянди де завгодно");
     if (any) {
         // How many, and on how many screens.
         std::vector<const std::wstring*> monitors;
         for (const LightStrand& st : s.strands)
             if (std::none_of(monitors.begin(), monitors.end(), [&](const std::wstring* m) { return *m == st.monitor; }))
                 monitors.push_back(&st.monitor);
-        own = std::to_wstring(s.strands.size()) + (s.strands.size() == 1 ? L" strand on " : L" strands on ") +
-              std::to_wstring(monitors.size()) + (monitors.size() == 1 ? L" screen" : L" screens") +
-              L", hung where you put them";
+        if (UiLanguage() == Language::Ukrainian) {
+            own = std::to_wstring(s.strands.size()) + L" " +
+                  UkPlural(s.strands.size(), L"гірлянда", L"гірлянди", L"гірлянд") + L" на " +
+                  std::to_wstring(monitors.size()) + (monitors.size() == 1 ? L" екрані" : L" екранах") +
+                  L", де ви їх повісили";
+        } else {
+            own = std::to_wstring(s.strands.size()) + (s.strands.size() == 1 ? L" strand on " : L" strands on ") +
+                  std::to_wstring(monitors.size()) + (monitors.size() == 1 ? L" screen" : L" screens") +
+                  L", hung where you put them";
+        }
     }
     // The arrow keys can reach a card that can't be chosen yet: keep the keyboard on the other.
     if (!any && focus_ == kIdLayout + static_cast<int>(LightLayout::Custom))
@@ -1740,7 +1899,8 @@ void SettingsWindow::LightsPage(Settings& s, float y) {
     const D2D1_RECT_F hang = Rect(ownCard.right - 12.0f - kHangW, Snap((ownCard.top + ownCard.bottom) * 0.5f - 16.0f),
                                   kHangW, 32.0f);
     if (StrandCard(kIdLayout + static_cast<int>(LightLayout::AcrossTop), topCard, topCard.right, LightLayout::AcrossTop,
-                   L"A drape along the top of every screen", s.lightLayout == LightLayout::AcrossTop, true) &&
+                   Tr(L"A drape along the top of every screen", L"Гірлянда вздовж верхнього краю кожного екрана"),
+                   s.lightLayout == LightLayout::AcrossTop, true) &&
         s.lightLayout != LightLayout::AcrossTop) {
         s.lightLayout = LightLayout::AcrossTop;
         Changed();
@@ -1753,31 +1913,34 @@ void SettingsWindow::LightsPage(Settings& s, float y) {
         Changed();
     }
     GroupStop(kIdLayout + static_cast<int>(s.lightLayout));
-    if (Button(kIdHang, hang, L"Hang lights…", true)) PostMessageW(app_, WM_APP_HANG_LIGHTS, 0, 0);
+    if (Button(kIdHang, hang, Tr(L"Hang lights…", L"Розвісити…"), true)) PostMessageW(app_, WM_APP_HANG_LIGHTS, 0, 0);
 }
 
 void SettingsWindow::Footer(Settings& s) {
     const float by = kClientH - 16.0f - 32.0f;
     const float defaultsX = kClientW - kMargin - 236.0f;
-    if (Button(kIdClear, Rect(kMargin, by, 130.0f, 32.0f), L"Clear drifts", false)) {
+    if (Button(kIdClear, Rect(kMargin, by, 130.0f, 32.0f), Tr(L"Clear drifts", L"Очистити сніг"), false)) {
         PostMessageW(app_, WM_APP_CLEAR_DRIFTS, 0, 0);
         if (preview_) preview_->ClearDrift(true);
     }
     // Centred in the gap between Clear drifts and Defaults; opens the project page.
     const float creditX = (kMargin + 130.0f + defaultsX) * 0.5f;
-    if (Link(kIdCredit, Rect(creditX - 110.0f, by, 220.0f, 32.0f), L"Created by Joshua Starr, 2026", fmtButton_.Get()))
+    if (Link(kIdCredit, Rect(creditX - 110.0f, by, 220.0f, 32.0f),
+             Tr(L"Created by Joshua Starr, 2026", L"Автор: Joshua Starr, 2026"), fmtButton_.Get()))
         action_ = Action::OpenRepo;
-    if (Button(kIdDefaults, Rect(defaultsX, by, 110.0f, 32.0f), L"Defaults", false)) {
+    if (Button(kIdDefaults, Rect(defaultsX, by, 110.0f, 32.0f), Tr(L"Defaults", L"Скинути"), false)) {
         // Pausing is a state rather than a preference, and the strands the
         // user hung are their own work: both stay (and keep showing).
         Settings d;
         d.paused = s.paused;
         d.strands = s.strands;
+        d.language = s.language;
         if (!d.strands.empty()) d.lightLayout = s.lightLayout;
         s = d;
         Changed();
     }
-    if (Button(kIdDone, Rect(kClientW - kMargin - 110.0f, by, 110.0f, 32.0f), L"Done", true)) action_ = Action::Close;
+    if (Button(kIdDone, Rect(kClientW - kMargin - 110.0f, by, 110.0f, 32.0f), Tr(L"Done", L"Готово"), true))
+        action_ = Action::Close;
 }
 
 // ---------------------------------------------------------------------------

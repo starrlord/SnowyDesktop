@@ -24,6 +24,8 @@ constexpr wchar_t kStartupTaskId[] = L"SnowyDesktopStartup";
 // value itself stays). First byte odd (03, 07) = disabled.
 constexpr wchar_t kApprovedKey[] = L"Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\StartupApproved\\Run";
 
+Language gUiLanguage = DefaultLanguage();
+
 bool ReadDword(const wchar_t* name, DWORD& out) {
     DWORD value = 0, size = sizeof(value);
     if (RegGetValueW(HKEY_CURRENT_USER, kKey, name, RRF_RT_REG_DWORD, nullptr, &value, &size) != ERROR_SUCCESS)
@@ -173,78 +175,111 @@ std::wstring ExePath() {
 
 }  // namespace
 
+Language DefaultLanguage() {
+    const LANGID lang = GetUserDefaultUILanguage();
+    return PRIMARYLANGID(lang) == LANG_UKRAINIAN ? Language::Ukrainian : Language::English;
+}
+
+const wchar_t* LanguageName(Language lang) {
+    switch (lang) {
+    case Language::English: return L"English";
+    case Language::Ukrainian: return L"Українська";
+    default: return L"English";
+    }
+}
+
+void SetUiLanguage(Language lang) {
+    if (static_cast<int>(lang) < 0 || lang >= Language::Count) lang = Language::English;
+    gUiLanguage = lang;
+}
+
+Language UiLanguage() { return gUiLanguage; }
+
+const wchar_t* Tr(const wchar_t* en, const wchar_t* uk) {
+    return gUiLanguage == Language::Ukrainian ? uk : en;
+}
+
 const wchar_t* FlakeKindName(FlakeKind k) {
     switch (k) {
-    case FlakeKind::Dot: return L"Powder";
-    case FlakeKind::Soft: return L"Soft";
-    case FlakeKind::Plus: return L"Cross";
-    case FlakeKind::Asterisk: return L"Asterisk";
-    case FlakeKind::Sparkle: return L"Sparkle";
-    case FlakeKind::Dendrite: return L"Dendrite";
-    case FlakeKind::Sectored: return L"Sectored plate";
-    case FlakeKind::Fern: return L"Fern";
-    case FlakeKind::HexPlate: return L"Hex plate";
-    case FlakeKind::StellarPlate: return L"Stellar plate";
-    case FlakeKind::Needle: return L"Needle star";
-    case FlakeKind::Twelve: return L"Twelve-branch";
-    case FlakeKind::Classic1: return L"Classic 1";
-    case FlakeKind::Classic2: return L"Classic 2";
-    case FlakeKind::Classic3: return L"Classic 3";
-    case FlakeKind::Classic4: return L"Classic 4";
-    case FlakeKind::Classic5: return L"Classic 5";
-    case FlakeKind::Classic6: return L"Classic 6";
-    case FlakeKind::Classic7: return L"Classic 7";
-    case FlakeKind::Classic8: return L"Classic 8";
+    case FlakeKind::Dot: return Tr(L"Powder", L"Пороша");
+    case FlakeKind::Soft: return Tr(L"Soft", L"М'який");
+    case FlakeKind::Plus: return Tr(L"Cross", L"Хрестик");
+    case FlakeKind::Asterisk: return Tr(L"Asterisk", L"Зірочка");
+    case FlakeKind::Sparkle: return Tr(L"Sparkle", L"Іскорка");
+    case FlakeKind::Dendrite: return Tr(L"Dendrite", L"Дендрит");
+    case FlakeKind::Sectored: return Tr(L"Sectored plate", L"Секторна пластина");
+    case FlakeKind::Fern: return Tr(L"Fern", L"Папороть");
+    case FlakeKind::HexPlate: return Tr(L"Hex plate", L"Шестикутник");
+    case FlakeKind::StellarPlate: return Tr(L"Stellar plate", L"Зірчаста пластина");
+    case FlakeKind::Needle: return Tr(L"Needle star", L"Голчаста зірка");
+    case FlakeKind::Twelve: return Tr(L"Twelve-branch", L"Дванадцятипроменева");
+    case FlakeKind::Classic1: return Tr(L"Classic 1", L"Класична 1");
+    case FlakeKind::Classic2: return Tr(L"Classic 2", L"Класична 2");
+    case FlakeKind::Classic3: return Tr(L"Classic 3", L"Класична 3");
+    case FlakeKind::Classic4: return Tr(L"Classic 4", L"Класична 4");
+    case FlakeKind::Classic5: return Tr(L"Classic 5", L"Класична 5");
+    case FlakeKind::Classic6: return Tr(L"Classic 6", L"Класична 6");
+    case FlakeKind::Classic7: return Tr(L"Classic 7", L"Класична 7");
+    case FlakeKind::Classic8: return Tr(L"Classic 8", L"Класична 8");
+    default: return L"";
+    }
+}
+
+const wchar_t* WindowSnowModeName(WindowSnowMode m) {
+    switch (m) {
+    case WindowSnowMode::Off: return Tr(L"Off", L"Вимк.");
+    case WindowSnowMode::Active: return Tr(L"Active window", L"Активне вікно");
+    case WindowSnowMode::All: return Tr(L"All windows", L"Усі вікна");
     default: return L"";
     }
 }
 
 const wchar_t* BulbTypeName(BulbType t) {
     switch (t) {
-    case BulbType::Mini: return L"Mini";
-    case BulbType::MiniLed: return L"Mini LED";
-    case BulbType::WideLed: return L"Wide-angle LED";
-    case BulbType::C5: return L"C5 twinkle";
-    case BulbType::C6: return L"C6 strawberry";
+    case BulbType::Mini: return Tr(L"Mini", L"Міні");
+    case BulbType::MiniLed: return Tr(L"Mini LED", L"Міні LED");
+    case BulbType::WideLed: return Tr(L"Wide-angle LED", L"Ширококутна LED");
+    case BulbType::C5: return Tr(L"C5 twinkle", L"C5 мерехтлива");
+    case BulbType::C6: return Tr(L"C6 strawberry", L"C6 шишка");
     case BulbType::C7: return L"C7";
     case BulbType::C9: return L"C9";
-    case BulbType::Globe: return L"Globe";
-    case BulbType::Bubble: return L"Bubble light";
-    case BulbType::Candle: return L"Candle flicker";
+    case BulbType::Globe: return Tr(L"Globe", L"Кулька");
+    case BulbType::Bubble: return Tr(L"Bubble light", L"Бульбашкова");
+    case BulbType::Candle: return Tr(L"Candle flicker", L"Свічка");
     default: return L"";
     }
 }
 
 const wchar_t* LightAnimationName(LightAnimation a) {
     switch (a) {
-    case LightAnimation::Steady: return L"Steady";
-    case LightAnimation::Twinkle: return L"Twinkle";
-    case LightAnimation::Pulse: return L"Pulse";
-    case LightAnimation::Chase: return L"Chase";
-    case LightAnimation::Alternate: return L"Alternate";
-    case LightAnimation::Waves: return L"Waves";
-    case LightAnimation::Combination: return L"Combination";
+    case LightAnimation::Steady: return Tr(L"Steady", L"Постійно");
+    case LightAnimation::Twinkle: return Tr(L"Twinkle", L"Мерехтіння");
+    case LightAnimation::Pulse: return Tr(L"Pulse", L"Пульсація");
+    case LightAnimation::Chase: return Tr(L"Chase", L"Бігучі");
+    case LightAnimation::Alternate: return Tr(L"Alternate", L"По черзі");
+    case LightAnimation::Waves: return Tr(L"Waves", L"Хвилі");
+    case LightAnimation::Combination: return Tr(L"Combination", L"Комбінація");
     default: return L"";
     }
 }
 
 const wchar_t* LightColorsName(LightColors c) {
     switch (c) {
-    case LightColors::Multicolor: return L"Multicolor";
-    case LightColors::WarmWhite: return L"Warm white";
-    case LightColors::CoolWhite: return L"Cool white";
-    case LightColors::RedGreen: return L"Red & green";
-    case LightColors::BlueWhite: return L"Blue & white";
-    case LightColors::Custom: return L"Custom";
+    case LightColors::Multicolor: return Tr(L"Multicolor", L"Кольорові");
+    case LightColors::WarmWhite: return Tr(L"Warm white", L"Теплі білі");
+    case LightColors::CoolWhite: return Tr(L"Cool white", L"Холодні білі");
+    case LightColors::RedGreen: return Tr(L"Red & green", L"Червоно-зелені");
+    case LightColors::BlueWhite: return Tr(L"Blue & white", L"Синьо-білі");
+    case LightColors::Custom: return Tr(L"Custom", L"Власний");
     default: return L"";
     }
 }
 
 const wchar_t* WireColorName(WireColor w) {
     switch (w) {
-    case WireColor::Green: return L"Green";
-    case WireColor::White: return L"White";
-    case WireColor::Black: return L"Black";
+    case WireColor::Green: return Tr(L"Green", L"Зелений");
+    case WireColor::White: return Tr(L"White", L"Білий");
+    case WireColor::Black: return Tr(L"Black", L"Чорний");
     default: return L"";
     }
 }
@@ -258,6 +293,9 @@ void Settings::Sanitize() {
     gusts = Clamp(gusts, 0, 100);
     size = Clamp(size, 0, 100);
     drift = Clamp(drift, 0, 200);
+    if (static_cast<int>(windowSnow) < 0 || windowSnow >= WindowSnowMode::Count) windowSnow = WindowSnowMode::All;
+    windowDrift = Clamp(windowDrift, 0, 100);
+    windowShake = Clamp(windowShake, 0, 100);
     treeAmount = Clamp(treeAmount, 0, 100);
     snowmanAmount = Clamp(snowmanAmount, 0, 100);
     scenerySize = Clamp(scenerySize, 100, 300);
@@ -273,6 +311,7 @@ void Settings::Sanitize() {
     lightGlow = Clamp(lightGlow, 0, 100);
     if (static_cast<int>(wire) < 0 || wire >= WireColor::Count) wire = WireColor::Green;
     if (static_cast<int>(lightLayout) < 0 || lightLayout >= LightLayout::Count) lightLayout = LightLayout::AcrossTop;
+    if (static_cast<int>(language) < 0 || language >= Language::Count) language = DefaultLanguage();
     // Strands: whole hooks on the screen, one slack per span, nothing degenerate.
     auto finite = [](float v) { return std::isfinite(v); };
     std::vector<LightStrand> kept;
@@ -302,6 +341,9 @@ Settings LoadSettings() {
     Read(L"Gusts", s.gusts);
     Read(L"Size", s.size);
     Read(L"Drift", s.drift);
+    Read(L"WindowSnow", s.windowSnow);
+    Read(L"WindowDrift", s.windowDrift);
+    Read(L"WindowShake", s.windowShake);
     Read(L"Color", s.color);
     Read(L"CustomColor", s.customColor);
     ReadBool(L"Shadow", s.shadow);
@@ -334,6 +376,7 @@ Settings LoadSettings() {
             s.strands = UnpackStrands(data.data(), std::min<size_t>(bytes, data.size()));
     }
     ReadBool(L"Paused", s.paused);
+    Read(L"Language", s.language);
     s.Sanitize();
     return s;
 }
@@ -349,6 +392,9 @@ void SaveSettings(const Settings& s) {
     WriteDword(key, L"Gusts", static_cast<DWORD>(s.gusts));
     WriteDword(key, L"Size", static_cast<DWORD>(s.size));
     WriteDword(key, L"Drift", static_cast<DWORD>(s.drift));
+    WriteDword(key, L"WindowSnow", static_cast<DWORD>(s.windowSnow));
+    WriteDword(key, L"WindowDrift", static_cast<DWORD>(s.windowDrift));
+    WriteDword(key, L"WindowShake", static_cast<DWORD>(s.windowShake));
     WriteDword(key, L"Color", static_cast<DWORD>(s.color));
     WriteDword(key, L"CustomColor", s.customColor);
     WriteDword(key, L"Shadow", s.shadow);
@@ -374,6 +420,7 @@ void SaveSettings(const Settings& s) {
     const std::vector<BYTE> strands = PackStrands(s.strands);
     RegSetValueExW(key, L"LightStrands", 0, REG_BINARY, strands.data(), static_cast<DWORD>(strands.size()));
     WriteDword(key, L"Paused", s.paused);
+    WriteDword(key, L"Language", static_cast<DWORD>(s.language));
     RegCloseKey(key);
 }
 
@@ -452,16 +499,39 @@ bool SetStartWithWindows(bool enable) {
 }
 
 const Preset kAmountPresets[5] = {
-    {L"Flurries", 12}, {L"Light", 30}, {L"Moderate", 45}, {L"Heavy", 70}, {L"Blizzard", 100},
+    {L"Flurries", L"Пороша", 12}, {L"Light", L"Легкий", 30}, {L"Moderate", L"Помірний", 45},
+    {L"Heavy", L"Рясний", 70},    {L"Blizzard", L"Завірюха", 100},
 };
-const Preset kSpeedPresets[3] = {{L"Slow", 20}, {L"Normal", 50}, {L"Fast", 80}};
+const Preset kSpeedPresets[3] = {
+    {L"Slow", L"Повільно", 20}, {L"Normal", L"Нормально", 50}, {L"Fast", L"Швидко", 80},
+};
 const Preset kWindPresets[5] = {
-    {L"Windy ←", -70}, {L"Breeze ←", -15}, {L"Calm", 0}, {L"Breeze →", 15}, {L"Windy →", 70},
+    {L"Windy ←", L"Вітряно ←", -70}, {L"Breeze ←", L"Вітерець ←", -15}, {L"Calm", L"Штиль", 0},
+    {L"Breeze →", L"Вітерець →", 15}, {L"Windy →", L"Вітряно →", 70},
 };
-const Preset kDriftPresets[5] = {{L"Off", 0}, {L"Dusting", 25}, {L"Drifts", 55}, {L"Deep", 90}, {L"Snowbanks", 200}};
-const Preset kTreePresets[4] = {{L"A few trees", 10}, {L"Some trees", 35}, {L"Lots of trees", 65}, {L"A forest", 100}};
+const Preset kDriftPresets[5] = {
+    {L"Off", L"Вимк.", 0}, {L"Dusting", L"Припорошено", 25}, {L"Drifts", L"Замети", 55},
+    {L"Deep", L"Глибокі", 90}, {L"Snowbanks", L"Кучугури", 200},
+};
+const Preset kWindowDriftPresets[4] = {
+    {L"Dusting", L"Трохи", 20}, {L"Moderate", L"Помірно", 50}, {L"Deep", L"Глибоко", 75}, {L"Heavy", L"Багато", 100},
+};
+const Preset kWindowShakePresets[4] = {
+    {L"Sticks tight", L"Тримається", 15}, {L"Normal", L"Нормально", 55},
+    {L"Loose", L"Легко", 80},             {L"Very loose", L"Дуже легко", 100},
+};
+const Preset kTreePresets[4] = {
+    {L"A few trees", L"Кілька ялинок", 10}, {L"Some trees", L"Трохи ялинок", 35},
+    {L"Lots of trees", L"Багато ялинок", 65}, {L"A forest", L"Цілий ліс", 100},
+};
 const Preset kSnowmanPresets[4] = {
-    {L"One snowman", 0}, {L"Some snowmen", 35}, {L"Lots of snowmen", 65}, {L"A crowd of snowmen", 100},
+    {L"One snowman", L"Один сніговик", 0}, {L"Some snowmen", L"Кілька сніговиків", 35},
+    {L"Lots of snowmen", L"Багато сніговиків", 65}, {L"A crowd of snowmen", L"Цілий натовп", 100},
 };
-const Preset kLightSpeedPresets[3] = {{L"Slow", 20}, {L"Normal", 50}, {L"Fast", 80}};
-const Preset kSceneryPresets[5] = {{L"Normal", 100}, {L"125%", 125}, {L"150%", 150}, {L"200%", 200}, {L"300%", 300}};
+const Preset kLightSpeedPresets[3] = {
+    {L"Slow", L"Повільно", 20}, {L"Normal", L"Нормально", 50}, {L"Fast", L"Швидко", 80},
+};
+const Preset kSceneryPresets[5] = {
+    {L"Normal", L"Звичайний", 100}, {L"125%", L"125%", 125}, {L"150%", L"150%", 150},
+    {L"200%", L"200%", 200},        {L"300%", L"300%", 300},
+};

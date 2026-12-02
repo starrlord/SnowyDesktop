@@ -49,6 +49,27 @@ enum class SnowColor : int {
     Count
 };
 
+// Where snow accumulates on application windows (non-maximized). Stored by value: only append.
+enum class WindowSnowMode : int {
+    Off,     // taskbar only
+    Active,  // active (foreground) window
+    All,     // every visible non-maximized window
+    Count
+};
+
+// UI language. Stored by value: only append.
+enum class Language : int {
+    English,
+    Ukrainian,
+    Count
+};
+
+Language DefaultLanguage();
+const wchar_t* LanguageName(Language lang);
+void SetUiLanguage(Language lang);
+Language UiLanguage();
+const wchar_t* Tr(const wchar_t* en, const wchar_t* uk);
+
 // Holiday lights. Every enum is stored by value: only append.
 enum class BulbType : int {
     Mini,     // mini incandescent: slim glass, a short bright filament
@@ -113,6 +134,7 @@ constexpr int kMaxHooks = 160;       // per strand
 constexpr float kDefaultSlack = 0.05f;
 constexpr float kMaxSlack = 0.4f;
 
+const wchar_t* WindowSnowModeName(WindowSnowMode m);
 const wchar_t* BulbTypeName(BulbType t);
 const wchar_t* LightAnimationName(LightAnimation a);
 const wchar_t* LightColorsName(LightColors c);
@@ -126,6 +148,9 @@ struct Settings {
     int gusts = 45;           // 0..100, how much the wind varies
     int size = 50;            // 0..100
     int drift = 55;           // 0..200, max drift height; 0 disables accumulation (above 100: snowbanks)
+    WindowSnowMode windowSnow = WindowSnowMode::All;  // snow along top edges of non-maximized windows
+    int windowDrift = 50;     // 0..100, max drift height on windows
+    int windowShake = 55;     // 0..100, how easily moving a window shakes snow off (0 = stays put)
     SnowColor color = SnowColor::White;
     COLORREF customColor = RGB(200, 230, 255);
     bool shadow = true;       // faint dark halo so flakes read on light windows
@@ -151,6 +176,7 @@ struct Settings {
     LightLayout lightLayout = LightLayout::AcrossTop;
     std::vector<LightStrand> strands;  // every monitor's (LightLayout::Custom)
     bool paused = false;
+    Language language = DefaultLanguage();
 
     bool operator==(const Settings&) const = default;
 
@@ -172,12 +198,16 @@ bool SetStartWithWindows(bool enable);
 // Simple presets offered in the tray menu.
 struct Preset {
     const wchar_t* name;
+    const wchar_t* nameUk;
     int value;
+    const wchar_t* Label() const { return Tr(name, nameUk); }
 };
 extern const Preset kAmountPresets[5];
 extern const Preset kSpeedPresets[3];
 extern const Preset kWindPresets[5];
 extern const Preset kDriftPresets[5];
+extern const Preset kWindowDriftPresets[4];
+extern const Preset kWindowShakePresets[4];
 extern const Preset kTreePresets[4];
 extern const Preset kSnowmanPresets[4];
 extern const Preset kLightSpeedPresets[3];

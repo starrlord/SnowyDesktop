@@ -47,7 +47,9 @@ struct ScenerySprite {
 
 // Snow knocked or sliding off a prop, for the scene to turn into powder.
 struct SnowClump {
-    float x, y, vx, vy, d;  // px, px/s, diameter px
+    float x = 0.0f, y = 0.0f, vx = 0.0f, vy = 0.0f, d = 0.0f;  // px, px/s, diameter px
+    uint64_t sourceWindowId = 0;  // non-zero when shaken from a window (never re-caught by the same window)
+    float depositScale = 1.0f;    // mass conservation scale when landing on another drift
 };
 
 // Where a flake came to rest on a prop.

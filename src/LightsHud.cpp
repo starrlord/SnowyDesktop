@@ -26,10 +26,24 @@ constexpr float kHomeDip = 140.0f;   // ... and once it is this far from home, g
 constexpr float kGlideTau = 0.045f;  // s: how quickly it glides aside
 constexpr UINT_PTR kTimerGlide = 1;
 
-constexpr wchar_t kLine1[] = L"Click to place hooks · Right-click ends a strand · Scroll: more or less sag";
-constexpr wchar_t kLine2[] = L"Drag a hook to move it · Delete removes · Ctrl+Z undo · Esc when done";
-constexpr wchar_t kClearText[] = L"Clear all";
-constexpr wchar_t kDoneText[] = L"Done";
+const wchar_t* Line1Text() {
+    return Tr(L"Click to place hooks · Right-click ends a strand · Scroll: more or less sag",
+              L"Клік — поставити гачок · ПКМ — завершити гірлянду · Коліщатко — провис");
+}
+const wchar_t* Line2Text() {
+    return Tr(L"Drag a hook to move it · Delete removes · Ctrl+Z undo · Esc when done",
+              L"Перетягніть гачок · Delete — видалити · Ctrl+Z — скасувати · Esc — готово");
+}
+const wchar_t* ClearText() { return Tr(L"Clear all", L"Очистити все"); }
+const wchar_t* DoneText() { return Tr(L"Done", L"Готово"); }
+
+const wchar_t* UkStrandWord(int n) {
+    const int m100 = n % 100, m10 = n % 10;
+    if (m100 >= 11 && m100 <= 14) return L"гірлянд";
+    if (m10 == 1) return L"гірлянда";
+    if (m10 >= 2 && m10 <= 4) return L"гірлянди";
+    return L"гірлянд";
+}
 
 // The bulb in the corner, lit warm.
 constexpr D2D1_COLOR_F kBulbColor = {1.0f, 0.70f, 0.26f, 1.0f};
@@ -72,9 +86,10 @@ float TextWidth(IDWriteFactory* dwrite, IDWriteTextFormat* fmt, const wchar_t* t
 
 // What the chip says: the sag of the span at hand, else how many strands there are.
 std::wstring ChipText(const LightsHud::State& s) {
-    wchar_t buf[48];
-    if (s.sag >= 0.0f) swprintf_s(buf, L"Sag %ld%%", std::lround(s.sag * 100.0f));
-    else if (s.strands == 0) swprintf_s(buf, L"No strands");
+    wchar_t buf[64];
+    if (s.sag >= 0.0f) swprintf_s(buf, Tr(L"Sag %ld%%", L"Провис %ld%%"), std::lround(s.sag * 100.0f));
+    else if (s.strands == 0) swprintf_s(buf, L"%s", Tr(L"No strands", L"Немає гірлянд"));
+    else if (UiLanguage() == Language::Ukrainian) swprintf_s(buf, L"%d %s", s.strands, UkStrandWord(s.strands));
     else swprintf_s(buf, s.strands == 1 ? L"%d strand" : L"%d strands", s.strands);
     return buf;
 }
@@ -123,12 +138,13 @@ HRESULT LightsHud::CreateText(Text& out) {
 // The pill sized to its text: bulb, two lines of help, the chip, Clear all and Done.
 LightsHud::Layout LightsHud::MakeLayout(const Text& text) {
     IDWriteFactory* dw = text.dwrite.Get();
-    const float textW = std::max(TextWidth(dw, text.body.Get(), kLine1), TextWidth(dw, text.note.Get(), kLine2)) + 2.0f;
+    const float textW =
+        std::max(TextWidth(dw, text.body.Get(), Line1Text()), TextWidth(dw, text.note.Get(), Line2Text())) + 2.0f;
     // The chip is as wide as its widest text, so the pill keeps its size as it changes.
-    const float chipW = std::max(TextWidth(dw, text.button.Get(), L"Sag 40%"),
-                                 TextWidth(dw, text.button.Get(), L"No strands")) + 26.0f;
-    const float clearW = std::max(84.0f, TextWidth(dw, text.button.Get(), kClearText) + 32.0f);
-    const float doneW = std::max(80.0f, TextWidth(dw, text.button.Get(), kDoneText) + 44.0f);
+    const float chipW = std::max(TextWidth(dw, text.button.Get(), Tr(L"Sag 40%", L"Провис 40%")),
+                                 TextWidth(dw, text.button.Get(), Tr(L"No strands", L"Немає гірлянд"))) + 26.0f;
+    const float clearW = std::max(84.0f, TextWidth(dw, text.button.Get(), ClearText()) + 32.0f);
+    const float doneW = std::max(80.0f, TextWidth(dw, text.button.Get(), DoneText()) + 44.0f);
 
     Layout l;
     const float top = kShadow, cy = kShadow + 0.5f * kPillH;
@@ -215,8 +231,8 @@ void LightsHud::Draw(ID2D1RenderTarget* rt, const Text& text, const Layout& l, c
     }
     Lights::DrawIcon(rt, state.bulb, anchor, bulbLen, kBulbColor, true);
 
-    label(kLine1, l.line1, text.body.Get(), D2D1::ColorF(1.0f, 1.0f, 1.0f, 0.96f));
-    label(kLine2, l.line2, text.note.Get(), D2D1::ColorF(1.0f, 1.0f, 1.0f, 0.62f));
+    label(Line1Text(), l.line1, text.body.Get(), D2D1::ColorF(1.0f, 1.0f, 1.0f, 0.96f));
+    label(Line2Text(), l.line2, text.note.Get(), D2D1::ColorF(1.0f, 1.0f, 1.0f, 0.62f));
 
     // The chip: the sag in the accent while there is a span at hand.
     const std::wstring chip = ChipText(state);
@@ -235,12 +251,12 @@ void LightsHud::Draw(ID2D1RenderTarget* rt, const Text& text, const Layout& l, c
     const float clearA = pressed == kClear ? 0.04f : hot == kClear ? 0.14f : 0.08f;
     fill(l.clear, buttonR, D2D1::ColorF(1.0f, 1.0f, 1.0f, clearA));
     stroke(l.clear, buttonR, D2D1::ColorF(1.0f, 1.0f, 1.0f, 0.10f));
-    label(kClearText, l.clear, text.button.Get(), D2D1::ColorF(1.0f, 1.0f, 1.0f, 0.92f));
+    label(ClearText(), l.clear, text.button.Get(), D2D1::ColorF(1.0f, 1.0f, 1.0f, 0.92f));
     D2D1_COLOR_F done = accent;
     if (pressed == kDone) done = Mix(done, {0, 0, 0, 1}, 0.18f);
     else if (hot == kDone) done = Mix(done, {1, 1, 1, 1}, 0.12f);
     fill(l.done, buttonR, done);
-    label(kDoneText, l.done, text.button.Get(), Luma(accent) > 0.5f ? Rgb(0x000000) : Rgb(0xFFFFFF));
+    label(DoneText(), l.done, text.button.Get(), Luma(accent) > 0.5f ? Rgb(0x000000) : Rgb(0xFFFFFF));
 }
 
 // ---------------------------------------------------------------------------

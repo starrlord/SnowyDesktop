@@ -3,7 +3,7 @@
 //
 //   settingslab --all <dir>        both tabs, light and dark, at 100% and 150%
 //   settingslab --out x.png [--tab snow|lights] [--dark] [--scale 1.5]
-//               [--hover x,y] [--click x,y]... [--keys tab,tab,right,space]
+//               [--lang en|uk] [--hover x,y] [--click x,y]... [--keys tab,tab,right,space]
 //               [--bulb c9] [--colors warm] [--anim chase] [--wire white]
 //               [--off] [--strands 3] [--layout custom] [--paused]
 //
@@ -103,6 +103,7 @@ int wmain(int argc, wchar_t** argv) {
         if (a == L"--out") out = next();
         else if (a == L"--all") all = next();
         else if (a == L"--tab") shot.tab = ParseEnum<SettingsWindow::Tab>(next(), {L"snow", L"lights"});
+        else if (a == L"--lang") s.language = ParseEnum<Language>(next(), {L"en", L"uk"});
         else if (a == L"--dark") shot.dark = true;
         else if (a == L"--scale") shot.scale = static_cast<float>(_wtof(next().c_str()));
         else if (a == L"--hover") shot.hover = Point(next());

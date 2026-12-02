@@ -2,7 +2,7 @@ cmake_minimum_required(VERSION 3.20)
 
 # Release builds pass -DSNOWYSTARR_VERSION=x.y.z (CI takes it from the git tag).
 set(SNOWYSTARR_VERSION "1.2.1" CACHE STRING "snowystarr version (major.minor.patch)")
-if(NOT SNOWYSTARR_VERSION MATCHES "^[0-9]+\.[0-9]+\.[0-9]+$")
+if(NOT SNOWYSTARR_VERSION MATCHES "^[0-9]+\\.[0-9]+\\.[0-9]+$")
     message(FATAL_ERROR "SNOWYSTARR_VERSION must look like 1.2.3 (got '${SNOWYSTARR_VERSION}').")
 endif()
 project(snowystarr VERSION ${SNOWYSTARR_VERSION} LANGUAGES CXX RC)
@@ -48,6 +48,10 @@ add_executable(snowystarr WIN32
     src/Scenery.h
     src/SceneryArt.cpp
     src/SceneryParts.h
+    src/WindowSnow.cpp
+    src/WindowSnow.h
+    src/WindowTracker.cpp
+    src/WindowTracker.h
     res/resource.h
     res/snowystarr.rc
     res/snowystarr.manifest
@@ -101,6 +105,7 @@ if(SNOWYSTARR_DEV_TOOLS)
         src/Scenery.cpp
         src/SceneryArt.cpp
         src/Settings.cpp
+        src/WindowSnow.cpp
         res/snowystarr.rc
     )
     target_include_directories(lightslab PRIVATE src res)
@@ -134,6 +139,7 @@ if(SNOWYSTARR_DEV_TOOLS)
         src/Scenery.cpp
         src/SceneryArt.cpp
         src/Settings.cpp
+        src/WindowSnow.cpp
     )
     target_include_directories(lightsedit_test PRIVATE src res)
     target_compile_definitions(lightsedit_test PRIVATE
@@ -161,6 +167,7 @@ if(SNOWYSTARR_DEV_TOOLS)
         src/SceneryArt.cpp
         src/Settings.cpp
         src/SettingsWindow.cpp
+        src/WindowSnow.cpp
         res/snowystarr.rc
     )
     target_include_directories(settingslab PRIVATE src res)

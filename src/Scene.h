@@ -1,6 +1,6 @@
 // One monitor's worth of snow: falling flakes, landing, cursor interaction, the
-// taskbar drift and the trees and snowmen standing in it. Pure simulation plus a
-// Draw() that issues Direct2D calls.
+// taskbar drift, snow on top of windows, and the trees and snowmen standing in it.
+// Pure simulation plus a Draw() that issues Direct2D calls.
 #pragma once
 
 #include "Common.h"
@@ -9,6 +9,7 @@
 #include "Lights.h"
 #include "Settings.h"
 #include "Scenery.h"
+#include "WindowSnow.h"
 
 #include <d2d1_3.h>
 #include <functional>
@@ -21,6 +22,10 @@ struct SimParams {
     float gusts = 0.5f;         // 0..1 wind variability
     float size = 1.0f;          // flake size multiplier
     float driftMaxDip = 30.0f;  // drift height cap in DIPs, 0 = no accumulation
+    WindowSnowMode windowSnow = WindowSnowMode::All;
+    float windowDriftMaxDip = 17.5f;  // window top-edge drift cap in DIPs, 0 = none
+    int windowShake = 55;             // 0..100 shake-off sensitivity when windows move
+    bool windowDrawLip = true;        // false when overlay sits behind windows
     SnowColor color = SnowColor::White;
     COLORREF customColor = RGB(255, 255, 255);
     uint32_t flakeMask = kDefaultFlakeMask;
@@ -81,6 +86,9 @@ public:
     void SetParams(const SimParams& params);
     const SceneGeometry& Geometry() const { return geo_; }
 
+    // Supplies the latest qualifying non-maximized window top edges on this monitor.
+    void SetWindowLedges(const std::vector<WindowLedge>& ledges) { windowLedges_ = ledges; }
+
     // Advances the simulation. time is the shared clock (seconds).
     void Update(float dt, double time, const CursorState& cursor);
 
@@ -140,6 +148,7 @@ private:
     void Derive(Flake& f) const;
     void Land(Flake& f);
     void LandOnProp(Flake& f);
+    void LandOnWindow(Flake& f);
     void SpawnClumps();
     float SnowDepth() const;
     void LayoutField();
@@ -176,15 +185,18 @@ private:
     std::vector<Glint> glints_;
     std::vector<FlakeKind> kinds_;  // enabled kinds
     Drift drift_;
+    WindowSnow windowSnow_;
+    std::vector<WindowLedge> windowLedges_;
     Scenery scenery_;
     Lights lights_;
-    std::vector<SnowClump> clumps_;      // snow off the trees and snowmen this frame, becoming powder
+    std::vector<SnowClump> clumps_;      // snow off the trees, snowmen and shaken windows this frame, becoming powder
     std::vector<ScenerySprite> scenerySprites_;  // scenery's or lights' sprites on their way to the batch
     Rng rng_;
     double time_ = 0.0;
     float windNow_ = 0.0f;  // px/s
     float glintTimer_ = 0.0f;
     float sprayBudget_ = 0.0f;
+    float winSprayBudget_ = 0.0f;
     float driftBoost_ = 1.0f;
 
     // The scenery size (SimParams::sceneryScale, no more than kMaxSceneryPx allows). A new one waits until it has
@@ -199,6 +211,9 @@ private:
     float plowDwell_ = 0.0f;
     float plowX_ = 0.0f, plowCeiling_ = 0.0f;
     bool plowValid_ = false;
+    float winPlowDwell_ = 0.0f;
+    float winPlowX_ = 0.0f;
+    bool winPlowValid_ = false;
 
     // Air flow on a coarse grid: divergence-free turbulence (the curl of a
     // noise potential, so flakes never bunch into lanes) plus the wind, whose

@@ -287,6 +287,7 @@ void MonitorRenderer::ThreadMain() {
             }
             lastFrame_ = 0.0;
             scene_->RecheckCover();  // new devices (or a scene handed over): look at the windows afresh
+            windowsSoon_.store(true, std::memory_order_relaxed);
         }
 
         if (!visible_) {
@@ -376,6 +377,7 @@ void MonitorRenderer::ProcessCommands() {
         period_ = 1.0 / std::max(target_.refreshHz, 24.0f);
         lastFrame_ = 0.0;
         scene_->Configure(GeometryFor(target_), MakeSimParams(applySettings ? settings : settings_));
+        windowsSoon_.store(true, std::memory_order_relaxed);
     }
     interval_ = cap > 0.0f ? Clamp(static_cast<int>(std::lround(target_.refreshHz / cap)), 1, 4) : 1;
     if (applySettings) {
@@ -383,16 +385,23 @@ void MonitorRenderer::ProcessCommands() {
         if (settings.behindWindows != settings_.behindWindows) scene_->RecheckCover();
         settings_ = settings;
         scene_->SetParams(MakeSimParams(settings_));
+        windowsSoon_.store(true, std::memory_order_relaxed);
         if (dev_) AcquireAtlas();  // picks up (or builds) the atlas for the new outline setting
     }
     if (visible != visible_) {
         visible_ = visible;
         lastFrame_ = 0.0;
         // Windows may have come and gone while nothing was drawn: look again before drawing.
-        if (visible_) scene_->RecheckCover();
+        if (visible_) {
+            scene_->RecheckCover();
+            windowsSoon_.store(true, std::memory_order_relaxed);
+        }
     }
     if (clear) scene_->ClearDrift(true);
-    if (edit) scene_->SetLightsEdit(lightsEdit);
+    if (edit) {
+        lightsEditing_ = lightsEdit.active;
+        scene_->SetLightsEdit(lightsEdit);
+    }
 }
 
 // A device-lost failure while building this monitor's objects means the shared
@@ -596,6 +605,22 @@ void MonitorRenderer::RecordFrame(double start, double end) {
 HRESULT MonitorRenderer::RenderFrame() {
     double now = QpcSeconds();
     float dt = FrameDelta(now);
+
+    // Track non-maximized desktop windows on this monitor for top-edge snow.
+    if (settings_.windowSnow != WindowSnowMode::Off && settings_.windowDrift > 0) {
+        if (!lightsEditing_) {
+            const bool forceWin = windowsSoon_.exchange(false, std::memory_order_relaxed);
+            const float dpiScale = static_cast<float>(target_.dpi) / 96.0f;
+            const float maxSnowH = (5.0f + 0.25f * static_cast<float>(settings_.windowDrift)) * dpiScale;
+            windowTracker_.Update(now, target_.rect, target_.groundY, dpiScale, settings_.windowSnow, maxSnowH,
+                                  forceWin);
+            scene_->SetWindowLedges(windowTracker_.Ledges());
+        }
+    } else if (!windowTracker_.Ledges().empty()) {
+        windowTracker_.Clear();
+        scene_->SetWindowLedges(windowTracker_.Ledges());
+    }
+
     scene_->Update(dt, now - clockOrigin_, ReadCursor(now));
     // Window changes ask for a look soon (at most ten times a second while they
     // keep coming); otherwise a routine check now and then.

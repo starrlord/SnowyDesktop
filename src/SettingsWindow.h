@@ -94,6 +94,7 @@ private:
     LRESULT Handle(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp);
 
     HRESULT CreateDeviceIndependent();
+    void MeasureLabels();
     HRESULT CreateResources();
     HRESULT CreateTargetResources();
     void ReleaseResources();
@@ -170,8 +171,11 @@ private:
     ComPtr<IDWriteTextFormat> fmtTitle_, fmtSection_, fmtBody_, fmtSmall_, fmtValue_, fmtButton_, fmtChip_;
     ComPtr<ID2D1RoundedRectangleGeometry> previewClip_;
     ComPtr<ID2D1PathGeometry> strandWires_[static_cast<int>(LightLayout::Count)];  // in StrandIcon's pictures
-    // Natural widths (DIP) of the Lights tab's chip labels, switch label and titles, measured once.
+    // Natural widths (DIP) of the chip labels, switch label and titles, measured once.
+    float windowModeW_[static_cast<int>(WindowSnowMode::Count)] = {};
+    float languageW_[static_cast<int>(Language::Count)] = {};
     float lightColorW_[static_cast<int>(LightColors::Count)] = {};
+    float snowTitleW_ = 0.0f;
     float animationW_[static_cast<int>(LightAnimation::Count)] = {};
     float wireW_[static_cast<int>(WireColor::Count)] = {};
     float showLightsW_ = 0.0f, lightsTitleW_ = 0.0f, strandsTitleW_ = 0.0f;

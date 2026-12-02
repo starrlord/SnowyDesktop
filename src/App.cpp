@@ -75,6 +75,10 @@ enum MenuId : UINT {
     IDM_LIGHT_COLORS = 480,     // + LightColors
     IDM_LIGHT_SPEED = 500,      // + preset index
     IDM_SCENERY_SIZE = 520,     // + preset index
+    IDM_WINDOW_SNOW_MODE = 540, // + WindowSnowMode
+    IDM_WINDOW_DRIFT = 560,     // + preset index
+    IDM_WINDOW_SHAKE = 580,     // + preset index
+    IDM_LANGUAGE = 600,         // + Language
 };
 
 App* g_app = nullptr;
@@ -202,9 +206,12 @@ void WriteRegDword(const wchar_t* name, DWORD value) {
 
 // Tray tooltip: what the snow is doing right now.
 std::wstring TrayTip(const Settings& s) {
-    if (s.paused) return SNOWYSTARR_APP_NAME L" — paused";
-    const wchar_t* amount = s.amount < 20 ? L"Flurries" : s.amount < 38 ? L"Light snow"
-                          : s.amount < 58 ? L"Snowing" : s.amount < 85 ? L"Heavy snow" : L"Blizzard";
+    if (s.paused) return std::wstring(SNOWYSTARR_APP_NAME L" — ") + Tr(L"paused", L"пауза");
+    const wchar_t* amount = s.amount < 20   ? Tr(L"Flurries", L"Пороша")
+                            : s.amount < 38 ? Tr(L"Light snow", L"Легкий сніг")
+                            : s.amount < 58 ? Tr(L"Snowing", L"Йде сніг")
+                            : s.amount < 85 ? Tr(L"Heavy snow", L"Рясний сніг")
+                                            : Tr(L"Blizzard", L"Завірюха");
     return std::wstring(SNOWYSTARR_APP_NAME L" — ") + amount;
 }
 
@@ -302,6 +309,7 @@ bool App::Init(HINSTANCE instance) {
     instance_ = instance;
     clockOrigin_ = QpcSeconds();
     settings_ = LoadSettings();
+    SetUiLanguage(settings_.language);
 
     DisablePowerThrottling();
     EnableDarkMenus();
@@ -345,14 +353,14 @@ bool App::Init(HINSTANCE instance) {
                                    WINEVENT_OUTOFCONTEXT | WINEVENT_SKIPOWNPROCESS);
     foregroundHook_ = SetWinEventHook(EVENT_SYSTEM_FOREGROUND, EVENT_SYSTEM_FOREGROUND, nullptr, WinEventProc, 0, 0,
                                       WINEVENT_OUTOFCONTEXT | WINEVENT_SKIPOWNPROCESS);
-    // Windows appearing, disappearing, minimized, restored or moved: the trees
-    // and snowmen look for windows over them right away. (Not every location
-    // change: that event also fires for every move of the mouse.)
+    // Windows appearing, disappearing, minimized, restored or moved: the trees,
+    // snowmen and window drifts refresh right away. (Not every location change:
+    // that event also fires for every move of the mouse.)
     showHook_ = SetWinEventHook(EVENT_OBJECT_SHOW, EVENT_OBJECT_HIDE, nullptr, WinEventProc, 0, 0,
                                 WINEVENT_OUTOFCONTEXT | WINEVENT_SKIPOWNPROCESS);
     minimizeHook_ = SetWinEventHook(EVENT_SYSTEM_MINIMIZESTART, EVENT_SYSTEM_MINIMIZEEND, nullptr, WinEventProc, 0, 0,
                                     WINEVENT_OUTOFCONTEXT | WINEVENT_SKIPOWNPROCESS);
-    moveSizeHook_ = SetWinEventHook(EVENT_SYSTEM_MOVESIZEEND, EVENT_SYSTEM_MOVESIZEEND, nullptr, WinEventProc, 0, 0,
+    moveSizeHook_ = SetWinEventHook(EVENT_SYSTEM_MOVESIZESTART, EVENT_SYSTEM_MOVESIZEEND, nullptr, WinEventProc, 0, 0,
                                     WINEVENT_OUTOFCONTEXT | WINEVENT_SKIPOWNPROCESS);
 
     CheckFullscreen();
@@ -456,9 +464,13 @@ void CALLBACK App::WinEventProc(HWINEVENTHOOK, DWORD event, HWND hwnd, LONG idOb
     // Shown or hidden: only whole top-level windows (not every control, caret or cursor).
     if (shown && (idObject != OBJID_WINDOW || idChild != CHILDID_SELF || !hwnd || GetAncestor(hwnd, GA_ROOT) != hwnd))
         return;
-    // Anything that may put a window over the trees and snowmen (or take one away).
-    for (Overlay& o : g_app->overlays_)
-        if (o.renderer) o.renderer->ProbeCoverSoon();
+    // Anything that may put a window over the trees and snowmen (or move/add a window snow ledge).
+    for (Overlay& o : g_app->overlays_) {
+        if (o.renderer) {
+            o.renderer->ProbeCoverSoon();
+            o.renderer->RefreshWindowsSoon();
+        }
+    }
     if (event == EVENT_SYSTEM_FOREGROUND) PostMessageW(g_app->hwnd_, WM_APP_CHECK_FULLSCREEN, 0, 0);
     if (event != EVENT_OBJECT_REORDER && event != EVENT_SYSTEM_FOREGROUND) return;
     if (!g_app->raisePending_) {
@@ -712,9 +724,12 @@ void App::ShowFirstRunTip() {
     nid.uFlags = NIF_INFO;
     nid.dwInfoFlags = NIIF_USER | NIIF_LARGE_ICON;
     nid.hBalloonIcon = iconLarge_ ? iconLarge_ : icon_;
-    wcscpy_s(nid.szInfoTitle, L"Let it snow!");
-    wcscpy_s(nid.szInfo, L"Click the snowflake in the notification area to choose flakes and settings. "
-                         L"Right-click it for quick options.");
+    wcscpy_s(nid.szInfoTitle, Tr(L"Let it snow!", L"Нехай сніжить!"));
+    wcscpy_s(nid.szInfo,
+             Tr(L"Click the snowflake in the notification area to choose flakes and settings. "
+                L"Right-click it for quick options.",
+                L"Натисніть на сніжинку в треї, щоб обрати сніжинки та налаштування. "
+                L"Права кнопка — швидке меню."));
     Shell_NotifyIconW(NIM_MODIFY, &nid);
 }
 
@@ -722,8 +737,9 @@ void App::ShowContextMenu(POINT pt) {
     const Settings& s = settings_;
     HMENU menu = CreatePopupMenu();
 
-    AppendMenuW(menu, MF_STRING, IDM_PAUSE, s.paused ? L"&Resume snow" : L"&Pause snow");
-    AppendMenuW(menu, MF_STRING, IDM_SETTINGS, L"&Settings...");
+    AppendMenuW(menu, MF_STRING, IDM_PAUSE,
+                s.paused ? Tr(L"&Resume snow", L"&Відновити сніг") : Tr(L"&Pause snow", L"&Призупинити сніг"));
+    AppendMenuW(menu, MF_STRING, IDM_SETTINGS, Tr(L"&Settings...", L"&Налаштування..."));
     SetMenuDefaultItem(menu, IDM_SETTINGS, FALSE);
     AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
 
@@ -735,12 +751,13 @@ void App::ShowContextMenu(POINT pt) {
         uint32_t mask;
     };
     const FlakePreset presets[] = {
-        {IDM_FLAKES_RECOMMENDED, L"&Recommended", kDefaultFlakeMask},
-        {IDM_FLAKES_ALL, L"&Everything", kAllFlakesMask},
-        {IDM_FLAKES_SOFT, L"&Soft snow and sparkles", kSoftMask | FlakeBit(FlakeKind::Sparkle)},
-        {IDM_FLAKES_CRYSTALS, L"&Crystals", kCrystalMask},
-        {IDM_FLAKES_SIMPLE, L"Simple sh&apes", kSimpleMask},
-        {IDM_FLAKES_CLASSIC, L"Classic &pixel art", kClassicMask},
+        {IDM_FLAKES_RECOMMENDED, Tr(L"&Recommended", L"&Рекомендовані"), kDefaultFlakeMask},
+        {IDM_FLAKES_ALL, Tr(L"&Everything", L"&Усі"), kAllFlakesMask},
+        {IDM_FLAKES_SOFT, Tr(L"&Soft snow and sparkles", L"&М'який сніг та іскорки"),
+         kSoftMask | FlakeBit(FlakeKind::Sparkle)},
+        {IDM_FLAKES_CRYSTALS, Tr(L"&Crystals", L"&Кристали"), kCrystalMask},
+        {IDM_FLAKES_SIMPLE, Tr(L"Simple sh&apes", L"&Прості форми"), kSimpleMask},
+        {IDM_FLAKES_CLASSIC, Tr(L"Classic &pixel art", L"Класичні &піксельні"), kClassicMask},
     };
     UINT checkedFlakes = 0;
     for (const FlakePreset& p : presets) {
@@ -750,54 +767,93 @@ void App::ShowContextMenu(POINT pt) {
     if (checkedFlakes)
         CheckMenuRadioItem(flakes, IDM_FLAKES_RECOMMENDED, IDM_FLAKES_CLASSIC, checkedFlakes, MF_BYCOMMAND);
     AppendMenuW(flakes, MF_SEPARATOR, 0, nullptr);
-    AppendMenuW(flakes, MF_STRING, IDM_FLAKES_CHOOSE, L"C&hoose flakes...");
-    AppendMenuW(menu, MF_POPUP, reinterpret_cast<UINT_PTR>(flakes), L"Snow&flakes");
+    AppendMenuW(flakes, MF_STRING, IDM_FLAKES_CHOOSE, Tr(L"C&hoose flakes...", L"&Обрати сніжинки..."));
+    AppendMenuW(menu, MF_POPUP, reinterpret_cast<UINT_PTR>(flakes), Tr(L"Snow&flakes", L"&Сніжинки"));
 
     auto presetMenu = [&](const wchar_t* title, const auto& list, UINT base, int value) {
         HMENU sub = CreatePopupMenu();
         const int n = static_cast<int>(std::size(list));
-        for (int i = 0; i < n; ++i) AppendMenuW(sub, MF_STRING, base + i, list[i].name);
+        for (int i = 0; i < n; ++i) AppendMenuW(sub, MF_STRING, base + i, list[i].Label());
         CheckMenuRadioItem(sub, base, base + n - 1, base + NearestPreset(list, value), MF_BYCOMMAND);
         AppendMenuW(menu, MF_POPUP, reinterpret_cast<UINT_PTR>(sub), title);
         return sub;
     };
-    presetMenu(L"&Amount", kAmountPresets, IDM_AMOUNT, s.amount);
-    presetMenu(L"Sp&eed", kSpeedPresets, IDM_SPEED, s.speed);
-    HMENU wind = presetMenu(L"&Wind", kWindPresets, IDM_WIND, s.wind);
+    presetMenu(Tr(L"&Amount", L"&Кількість"), kAmountPresets, IDM_AMOUNT, s.amount);
+    presetMenu(Tr(L"Sp&eed", L"&Швидкість"), kSpeedPresets, IDM_SPEED, s.speed);
+    HMENU wind = presetMenu(Tr(L"&Wind", L"&Вітер"), kWindPresets, IDM_WIND, s.wind);
     AppendMenuW(wind, MF_SEPARATOR, 0, nullptr);
-    AppendMenuW(wind, MF_STRING | (s.gusts >= 8 ? MF_CHECKED : 0), IDM_GUSTY, L"&Gusty");
-    HMENU drift = presetMenu(L"Taskbar &drifts", kDriftPresets, IDM_DRIFT, s.drift);
+    AppendMenuW(wind, MF_STRING | (s.gusts >= 8 ? MF_CHECKED : 0), IDM_GUSTY, Tr(L"&Gusty", L"&Поривчастий"));
+    HMENU drift = presetMenu(Tr(L"Taskbar &drifts", L"&Замети на панелі"), kDriftPresets, IDM_DRIFT, s.drift);
     AppendMenuW(drift, MF_SEPARATOR, 0, nullptr);
-    AppendMenuW(drift, MF_STRING, IDM_CLEAR_DRIFTS, L"&Clear drifts now");
+    AppendMenuW(drift, MF_STRING, IDM_CLEAR_DRIFTS, Tr(L"&Clear drifts now", L"&Очистити сніг зараз"));
+
+    // Window snow: mode switch, depth and shake-off presets.
+    HMENU winSnow = CreatePopupMenu();
+    const wchar_t* winModeNames[] = {
+        Tr(L"&Off", L"&Вимкнено"),
+        Tr(L"&Active window", L"&Активне вікно"),
+        Tr(L"&All windows", L"&Усі вікна"),
+    };
+    const int winModeCount = static_cast<int>(WindowSnowMode::Count);
+    for (int i = 0; i < winModeCount; ++i)
+        AppendMenuW(winSnow, MF_STRING, IDM_WINDOW_SNOW_MODE + i, winModeNames[i]);
+    CheckMenuRadioItem(winSnow, IDM_WINDOW_SNOW_MODE, IDM_WINDOW_SNOW_MODE + winModeCount - 1,
+                       IDM_WINDOW_SNOW_MODE + static_cast<int>(s.windowSnow), MF_BYCOMMAND);
+    AppendMenuW(winSnow, MF_SEPARATOR, 0, nullptr);
+    {
+        HMENU sub = CreatePopupMenu();
+        const int n = static_cast<int>(std::size(kWindowDriftPresets));
+        for (int i = 0; i < n; ++i) AppendMenuW(sub, MF_STRING, IDM_WINDOW_DRIFT + i, kWindowDriftPresets[i].Label());
+        CheckMenuRadioItem(sub, IDM_WINDOW_DRIFT, IDM_WINDOW_DRIFT + n - 1,
+                           IDM_WINDOW_DRIFT + NearestPreset(kWindowDriftPresets, s.windowDrift), MF_BYCOMMAND);
+        AppendMenuW(winSnow, MF_POPUP, reinterpret_cast<UINT_PTR>(sub), Tr(L"&Depth", L"&Глибина"));
+    }
+    {
+        HMENU sub = CreatePopupMenu();
+        const int n = static_cast<int>(std::size(kWindowShakePresets));
+        for (int i = 0; i < n; ++i) AppendMenuW(sub, MF_STRING, IDM_WINDOW_SHAKE + i, kWindowShakePresets[i].Label());
+        CheckMenuRadioItem(sub, IDM_WINDOW_SHAKE, IDM_WINDOW_SHAKE + n - 1,
+                           IDM_WINDOW_SHAKE + NearestPreset(kWindowShakePresets, s.windowShake), MF_BYCOMMAND);
+        AppendMenuW(winSnow, MF_POPUP, reinterpret_cast<UINT_PTR>(sub), Tr(L"&Shake off", L"&Струшування"));
+    }
+    AppendMenuW(winSnow, MF_SEPARATOR, 0, nullptr);
+    AppendMenuW(winSnow, MF_STRING, IDM_CLEAR_DRIFTS, Tr(L"&Clear drifts now", L"&Очистити сніг зараз"));
+    AppendMenuW(menu, MF_POPUP, reinterpret_cast<UINT_PTR>(winSnow), Tr(L"W&indow snow", L"Сніг на &вікнах"));
 
     HMENU color = CreatePopupMenu();
-    const wchar_t* colorNames[] = {L"&White", L"&Ice blue", L"&Rainbow", L"&Custom..."};
+    const wchar_t* colorNames[] = {
+        Tr(L"&White", L"&Білий"),
+        Tr(L"&Ice blue", L"&Крижаний"),
+        Tr(L"&Rainbow", L"&Веселка"),
+        Tr(L"&Custom...", L"&Власний..."),
+    };
     for (int i = 0; i < static_cast<int>(SnowColor::Count); ++i)
         AppendMenuW(color, MF_STRING, IDM_COLOR + i, colorNames[i]);
     CheckMenuRadioItem(color, IDM_COLOR, IDM_COLOR + static_cast<int>(SnowColor::Count) - 1,
                        IDM_COLOR + static_cast<int>(s.color), MF_BYCOMMAND);
-    AppendMenuW(menu, MF_POPUP, reinterpret_cast<UINT_PTR>(color), L"&Color");
+    AppendMenuW(menu, MF_POPUP, reinterpret_cast<UINT_PTR>(color), Tr(L"&Color", L"Ко&лір"));
 
     // Trees and snowmen: a switch and how many of each.
     HMENU scenery = CreatePopupMenu();
     auto amounts = [&](const auto& list, UINT base, int value) {
         const int n = static_cast<int>(std::size(list));
-        for (int i = 0; i < n; ++i) AppendMenuW(scenery, MF_STRING, base + i, list[i].name);
+        for (int i = 0; i < n; ++i) AppendMenuW(scenery, MF_STRING, base + i, list[i].Label());
         CheckMenuRadioItem(scenery, base, base + n - 1, base + NearestPreset(list, value), MF_BYCOMMAND);
     };
-    AppendMenuW(scenery, MF_STRING | (s.trees ? MF_CHECKED : 0), IDM_TREES, L"Show &trees");
+    AppendMenuW(scenery, MF_STRING | (s.trees ? MF_CHECKED : 0), IDM_TREES, Tr(L"Show &trees", L"Показувати &ялинки"));
     amounts(kTreePresets, IDM_TREE_AMOUNT, s.treeAmount);
     AppendMenuW(scenery, MF_SEPARATOR, 0, nullptr);
-    AppendMenuW(scenery, MF_STRING | (s.snowmen ? MF_CHECKED : 0), IDM_SNOWMEN, L"Show &snowmen");
+    AppendMenuW(scenery, MF_STRING | (s.snowmen ? MF_CHECKED : 0), IDM_SNOWMEN,
+                Tr(L"Show &snowmen", L"Показувати &сніговиків"));
     amounts(kSnowmanPresets, IDM_SNOWMAN_AMOUNT, s.snowmanAmount);
-    AppendMenuW(menu, MF_POPUP, reinterpret_cast<UINT_PTR>(scenery), L"&Trees and snowmen");
+    AppendMenuW(menu, MF_POPUP, reinterpret_cast<UINT_PTR>(scenery), Tr(L"&Trees and snowmen", L"&Ялинки та сніговики"));
     // The drift, trees and snowmen together: bigger for high-resolution screens.
-    presetMenu(L"Scenery si&ze", kSceneryPresets, IDM_SCENERY_SIZE, s.scenerySize);
+    presetMenu(Tr(L"Scenery si&ze", L"&Розмір декору"), kSceneryPresets, IDM_SCENERY_SIZE, s.scenerySize);
 
     // Holiday lights: a switch, hanging them, the main choices and where they hang.
     HMENU lights = CreatePopupMenu();
-    AppendMenuW(lights, MF_STRING | (s.lights ? MF_CHECKED : 0), IDM_LIGHTS, L"&Show lights");
-    AppendMenuW(lights, MF_STRING, IDM_HANG_LIGHTS, L"&Hang lights...");
+    AppendMenuW(lights, MF_STRING | (s.lights ? MF_CHECKED : 0), IDM_LIGHTS, Tr(L"&Show lights", L"&Увімкнути гірлянду"));
+    AppendMenuW(lights, MF_STRING, IDM_HANG_LIGHTS, Tr(L"&Hang lights...", L"&Розвісити гірлянду..."));
     AppendMenuW(lights, MF_SEPARATOR, 0, nullptr);
     auto choices = [&](const wchar_t* title, UINT base, int count, int current, auto name) {
         HMENU sub = CreatePopupMenu();
@@ -805,37 +861,53 @@ void App::ShowContextMenu(POINT pt) {
         CheckMenuRadioItem(sub, base, base + count - 1, base + current, MF_BYCOMMAND);
         AppendMenuW(lights, MF_POPUP, reinterpret_cast<UINT_PTR>(sub), title);
     };
-    choices(L"&Bulb", IDM_BULB, static_cast<int>(BulbType::Count), static_cast<int>(s.bulb),
+    choices(Tr(L"&Bulb", L"&Лампочки"), IDM_BULB, static_cast<int>(BulbType::Count), static_cast<int>(s.bulb),
             [](int i) { return MenuText(BulbTypeName(static_cast<BulbType>(i))); });
-    choices(L"&Animation", IDM_LIGHT_ANIMATION, static_cast<int>(LightAnimation::Count),
+    choices(Tr(L"&Animation", L"&Анімація"), IDM_LIGHT_ANIMATION, static_cast<int>(LightAnimation::Count),
             static_cast<int>(s.lightAnimation),
             [](int i) { return MenuText(LightAnimationName(static_cast<LightAnimation>(i))); });
-    choices(L"&Colors", IDM_LIGHT_COLORS, static_cast<int>(LightColors::Count), static_cast<int>(s.lightColors),
-            [](int i) {
+    choices(Tr(L"&Colors", L"&Кольори"), IDM_LIGHT_COLORS, static_cast<int>(LightColors::Count),
+            static_cast<int>(s.lightColors), [](int i) {
                 const auto c = static_cast<LightColors>(i);
-                return c == LightColors::Custom ? std::wstring(L"Custom...") : MenuText(LightColorsName(c));
+                return c == LightColors::Custom ? std::wstring(Tr(L"Custom...", L"Власний..."))
+                                                : MenuText(LightColorsName(c));
             });
-    choices(L"S&peed", IDM_LIGHT_SPEED, static_cast<int>(std::size(kLightSpeedPresets)),
-            NearestPreset(kLightSpeedPresets, s.lightSpeed), [](int i) { return MenuText(kLightSpeedPresets[i].name); });
+    choices(Tr(L"S&peed", L"&Швидкість"), IDM_LIGHT_SPEED, static_cast<int>(std::size(kLightSpeedPresets)),
+            NearestPreset(kLightSpeedPresets, s.lightSpeed),
+            [](int i) { return MenuText(kLightSpeedPresets[i].Label()); });
     AppendMenuW(lights, MF_SEPARATOR, 0, nullptr);
-    AppendMenuW(lights, MF_STRING, IDM_LIGHTS_ACROSS_TOP, L"Across the &top");
+    AppendMenuW(lights, MF_STRING, IDM_LIGHTS_ACROSS_TOP, Tr(L"Across the &top", L"&Вздовж верхнього краю"));
     // Nothing to show until some are hung (Hang lights... does that).
-    AppendMenuW(lights, MF_STRING | (s.strands.empty() ? MF_GRAYED : 0), IDM_LIGHTS_CUSTOM, L"&My strands");
+    AppendMenuW(lights, MF_STRING | (s.strands.empty() ? MF_GRAYED : 0), IDM_LIGHTS_CUSTOM,
+                Tr(L"&My strands", L"&Мої гірлянди"));
     CheckMenuRadioItem(lights, IDM_LIGHTS_ACROSS_TOP, IDM_LIGHTS_CUSTOM,
                        s.lightLayout == LightLayout::Custom ? IDM_LIGHTS_CUSTOM : IDM_LIGHTS_ACROSS_TOP, MF_BYCOMMAND);
-    AppendMenuW(menu, MF_POPUP, reinterpret_cast<UINT_PTR>(lights), L"Holiday &lights");
+    AppendMenuW(menu, MF_POPUP, reinterpret_cast<UINT_PTR>(lights), Tr(L"Holiday &lights", L"&Гірлянда"));
 
     AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
-    AppendMenuW(menu, MF_STRING | (s.mouse ? MF_CHECKED : 0), IDM_MOUSE, L"&Mouse plays with snow");
-    AppendMenuW(menu, MF_STRING | (s.shadow ? MF_CHECKED : 0), IDM_SHADOW, L"Flake &outlines on light windows");
+    AppendMenuW(menu, MF_STRING | (s.mouse ? MF_CHECKED : 0), IDM_MOUSE,
+                Tr(L"&Mouse plays with snow", L"&Курсор взаємодіє зі снігом"));
+    AppendMenuW(menu, MF_STRING | (s.shadow ? MF_CHECKED : 0), IDM_SHADOW,
+                Tr(L"Flake &outlines on light windows", L"Контур сніжинок на світлих вікнах"));
     AppendMenuW(menu, MF_STRING | (s.pauseFullscreen ? MF_CHECKED : 0), IDM_FULLSCREEN,
-                L"Hide during f&ullscreen apps");
-    AppendMenuW(menu, MF_STRING | (s.allMonitors ? MF_CHECKED : 0), IDM_ALL_MONITORS, L"Snow on all mo&nitors");
-    AppendMenuW(menu, MF_STRING | (s.behindWindows ? MF_CHECKED : 0), IDM_BEHIND_WINDOWS, L"Snow be&hind windows");
-    AppendMenuW(menu, MF_STRING | (IsStartWithWindows() ? MF_CHECKED : 0), IDM_STARTUP, L"Start with W&indows");
+                Tr(L"Hide during f&ullscreen apps", L"Ховати у повноекранному режимі"));
+    AppendMenuW(menu, MF_STRING | (s.allMonitors ? MF_CHECKED : 0), IDM_ALL_MONITORS,
+                Tr(L"Snow on all mo&nitors", L"Сніг на всіх моніторах"));
+    AppendMenuW(menu, MF_STRING | (s.behindWindows ? MF_CHECKED : 0), IDM_BEHIND_WINDOWS,
+                Tr(L"Snow be&hind windows", L"Сніг за вікнами"));
+    AppendMenuW(menu, MF_STRING | (IsStartWithWindows() ? MF_CHECKED : 0), IDM_STARTUP,
+                Tr(L"Start with W&indows", L"Запускати з Windows"));
+
+    HMENU langMenu = CreatePopupMenu();
+    for (int i = 0; i < static_cast<int>(Language::Count); ++i)
+        AppendMenuW(langMenu, MF_STRING, IDM_LANGUAGE + i, LanguageName(static_cast<Language>(i)));
+    CheckMenuRadioItem(langMenu, IDM_LANGUAGE, IDM_LANGUAGE + static_cast<int>(Language::Count) - 1,
+                       IDM_LANGUAGE + static_cast<int>(s.language), MF_BYCOMMAND);
+    AppendMenuW(menu, MF_POPUP, reinterpret_cast<UINT_PTR>(langMenu), Tr(L"&Language", L"&Мова"));
+
     AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
-    AppendMenuW(menu, MF_STRING, IDM_ABOUT, L"A&bout " SNOWYSTARR_APP_NAME);
-    AppendMenuW(menu, MF_STRING, IDM_EXIT, L"E&xit");
+    AppendMenuW(menu, MF_STRING, IDM_ABOUT, Tr(L"A&bout " SNOWYSTARR_APP_NAME, L"&Про " SNOWYSTARR_APP_NAME));
+    AppendMenuW(menu, MF_STRING, IDM_EXIT, Tr(L"E&xit", L"&Вихід"));
 
     // Required so the menu closes when the user clicks elsewhere.
     SetForegroundWindow(hwnd_);
@@ -896,6 +968,17 @@ void App::OnCommand(UINT id) {
             s.wind = kWindPresets[id - IDM_WIND].value;
         } else if (id >= IDM_DRIFT && id < IDM_DRIFT + std::size(kDriftPresets)) {
             s.drift = kDriftPresets[id - IDM_DRIFT].value;
+        } else if (id >= IDM_WINDOW_SNOW_MODE &&
+                   id < IDM_WINDOW_SNOW_MODE + static_cast<UINT>(WindowSnowMode::Count)) {
+            s.windowSnow = static_cast<WindowSnowMode>(id - IDM_WINDOW_SNOW_MODE);
+        } else if (id >= IDM_WINDOW_DRIFT && id < IDM_WINDOW_DRIFT + std::size(kWindowDriftPresets)) {
+            s.windowDrift = kWindowDriftPresets[id - IDM_WINDOW_DRIFT].value;
+            if (s.windowSnow == WindowSnowMode::Off) s.windowSnow = WindowSnowMode::All;
+        } else if (id >= IDM_WINDOW_SHAKE && id < IDM_WINDOW_SHAKE + std::size(kWindowShakePresets)) {
+            s.windowShake = kWindowShakePresets[id - IDM_WINDOW_SHAKE].value;
+            if (s.windowSnow == WindowSnowMode::Off) s.windowSnow = WindowSnowMode::All;
+        } else if (id >= IDM_LANGUAGE && id < IDM_LANGUAGE + static_cast<UINT>(Language::Count)) {
+            s.language = static_cast<Language>(id - IDM_LANGUAGE);
         } else if (id >= IDM_TREE_AMOUNT && id < IDM_TREE_AMOUNT + std::size(kTreePresets)) {
             s.treeAmount = kTreePresets[id - IDM_TREE_AMOUNT].value;
             s.trees = true;
@@ -944,14 +1027,18 @@ void App::ShowAbout() {
     tdc.hwndParent = nullptr;
     tdc.hInstance = instance_;
     tdc.dwFlags = TDF_ALLOW_DIALOG_CANCELLATION | TDF_ENABLE_HYPERLINKS | TDF_POSITION_RELATIVE_TO_WINDOW;
-    tdc.pszWindowTitle = L"About " SNOWYSTARR_APP_NAME;
+    tdc.pszWindowTitle = Tr(L"About " SNOWYSTARR_APP_NAME, L"Про " SNOWYSTARR_APP_NAME);
     tdc.pszMainIcon = MAKEINTRESOURCEW(IDI_APP);
     tdc.pszMainInstruction = SNOWYSTARR_APP_NAME L" " SNOWYSTARR_VERSION_STR;
-    tdc.pszContent =
+    tdc.pszContent = Tr(
         L"Snow for your Windows desktop: it drifts across every monitor and settles on the taskbar.\n\n"
         L"Created by Joshua Starr, 2026\n"
-        L"<a href=\"https://" SNOWYSTARR_REPO L"\">" SNOWYSTARR_REPO L"</a>";
-    tdc.pszFooter = L"Click the tray snowflake for settings; right-click for quick options.";
+        L"<a href=\"https://" SNOWYSTARR_REPO L"\">" SNOWYSTARR_REPO L"</a>",
+        L"Сніг для вашого робочого столу Windows: падає на всіх моніторах і накопичується на панелі завдань та вікнах.\n\n"
+        L"Автор: Joshua Starr, 2026\n"
+        L"<a href=\"https://" SNOWYSTARR_REPO L"\">" SNOWYSTARR_REPO L"</a>");
+    tdc.pszFooter = Tr(L"Click the tray snowflake for settings; right-click for quick options.",
+                       L"Натисніть на сніжинку в треї для налаштувань; права кнопка — швидке меню.");
     tdc.dwCommonButtons = TDCBF_OK_BUTTON;
     // The dialog only reports link clicks; opening them is up to us.
     tdc.pfCallback = [](HWND dialog, UINT msg, WPARAM, LPARAM lp, LONG_PTR) -> HRESULT {
@@ -975,6 +1062,7 @@ void App::ApplySettings(const Settings& next, bool save) {
     s.Sanitize();
     const Settings old = settings_;
     settings_ = s;
+    SetUiLanguage(settings_.language);
 
     if (old.allMonitors != s.allMonitors) RebuildOverlays(true);
     // Overlays kept by a rebuild need the new settings too.
@@ -990,7 +1078,7 @@ void App::ApplySettings(const Settings& next, bool save) {
         }
         PlaceOverlay(o.hwnd);
     }
-    if (old.paused != s.paused || old.amount != s.amount) UpdateTrayIcon();
+    if (old.paused != s.paused || old.amount != s.amount || old.language != s.language) UpdateTrayIcon();
     UpdateVisibility();
     if (settingsWindow_) settingsWindow_->Update(settings_);
     if (save) SetTimer(hwnd_, kTimerSave, 800, nullptr);

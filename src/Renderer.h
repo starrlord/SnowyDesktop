@@ -13,6 +13,7 @@
 #include "Common.h"
 #include "Scene.h"
 #include "Settings.h"
+#include "WindowTracker.h"
 
 #include <atomic>
 #include <memory>
@@ -98,6 +99,8 @@ public:
     // Windows appeared, moved or changed order: look for any over the trees and
     // snowmen soon rather than at the next routine check. Any thread.
     void ProbeCoverSoon() { coverSoon_.store(true, std::memory_order_relaxed); }
+    // Windows appeared, moved or changed Z-order: refresh tracked window ledges soon.
+    void RefreshWindowsSoon() { windowsSoon_.store(true, std::memory_order_relaxed); }
     // Hanging lights: what the editor shows on this monitor (inactive: done).
     void SetLightsEdit(const LightsEdit& edit);
 
@@ -141,9 +144,11 @@ private:
     // Render-thread state.
     Settings settings_;
     bool visible_ = true;
+    bool lightsEditing_ = false;
     int interval_ = 1;  // refreshes per frame (frame cap)
     std::unique_ptr<Devices> dev_;
     std::shared_ptr<FlakeAtlas> atlas_;  // shared via GpuDevice
+    WindowTracker windowTracker_;
     double lastFrame_ = 0.0;
     double period_ = 1.0 / 60.0;  // estimated refresh period (s)
     POINT lastCursor_{};
@@ -151,7 +156,8 @@ private:
     float cursorVx_ = 0.0f, cursorVy_ = 0.0f;
     double nextCoverProbe_ = 0.0;  // when to look again for windows over the trees and snowmen
     double lastCoverProbe_ = -1.0;
-    std::atomic<bool> coverSoon_{false};  // ProbeCoverSoon
+    std::atomic<bool> coverSoon_{false};    // ProbeCoverSoon
+    std::atomic<bool> windowsSoon_{false};  // RefreshWindowsSoon
     int failures_ = 0;
 
     // Optional frame statistics (SNOWYSTARR_DEBUG=1 writes %TEMP%\snowystarr.log).

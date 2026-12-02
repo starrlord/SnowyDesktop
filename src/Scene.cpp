@@ -79,7 +79,7 @@ struct Scene::Flake {
     // Random "genes", fixed for the flake's life; Derive() turns them into
     // sizes and speeds so settings changes apply instantly.
     float uSize = 0.5f, uFall = 0.5f, uSway = 0.5f, hue = 0.0f;
-    uint32_t id = 0;  // tells it apart where it might settle on the props
+    uint32_t id = 0;  // tells it apart where it might settle on the props or windows
     int variant = 0;
     FlakeKind kind = FlakeKind::Soft;
     // Derived.
@@ -93,7 +93,8 @@ struct Scene::Flake {
     float born = 1.0f;                // fade-in 0..1
     float life = 0.0f, lifeMax = 1.0f;  // while landed: remaining fade time
     bool landed = false;
-    Perch perch;      // while landed on a bough or a hat
+    Perch perch;          // while landed on a bough or a hat
+    WindowPerch winPerch; // while landed on a window top edge
     bool background = false;
     bool retire = false;  // remove instead of respawning
     bool dead = false;
@@ -101,14 +102,18 @@ struct Scene::Flake {
 
 struct Scene::Particle {
     float x, y, vx, vy, d, life, maxLife;
-    bool deposit;          // returns to the drift (or a bough) when it lands
+    bool deposit;          // returns to the drift (or a bough / window) when it lands
     uint32_t id = 0;       // (as a flake's)
-    float noCatch = 0.0f;  // s before it can settle on a bough (snow just thrown off one)
+    float noCatch = 0.0f;  // s before it can settle on a bough or window (snow just thrown off one)
+    uint64_t sourceWindowId = 0;  // window that shed this clump (never re-caught by the same window)
+    float depositScale = 1.0f;    // mass conservation scale when landing on another drift
     bool puff = false;     // a soft burst of powder that drifts, swells and fades
 };
 
 struct Scene::Glint {
-    float x, life, maxLife, size;
+    float x = 0.0f, life = 0.0f, maxLife = 1.0f, size = 0.0f;
+    uint64_t windowId = 0;  // 0 = taskbar drift, non-zero = window drift
+    float lx = 0.0f;        // window-local x when windowId != 0
 };
 
 SimParams MakeSimParams(const Settings& s) {
@@ -122,6 +127,10 @@ SimParams MakeSimParams(const Settings& s) {
     // Up to 56 DIP at 100; the range above it reaches twice that.
     const float drift = static_cast<float>(s.drift);
     p.driftMaxDip = s.drift <= 0 ? 0.0f : drift <= 100.0f ? 6.0f + 0.5f * drift : 56.0f + 0.56f * (drift - 100.0f);
+    p.windowSnow = s.windowSnow;
+    p.windowDriftMaxDip = s.windowDrift <= 0 ? 0.0f : 5.0f + 0.25f * static_cast<float>(s.windowDrift);
+    p.windowShake = s.windowShake;
+    p.windowDrawLip = !s.behindWindows;
     p.color = s.color;
     p.customColor = s.customColor;
     p.flakeMask = s.flakeMask;
@@ -186,6 +195,7 @@ void Scene::Configure(const SceneGeometry& geo, const SimParams& params) {
     ConfigureScenery();
     scenery_.SetAdditiveGlow(geo.additiveGlow);
     if (held) scenery_.SetHeld(false);
+    windowSnow_.Configure(geo.width, geo.height, geo.dpiScale, geo.groundY);
     lights_.Configure({geo.width, geo.height, geo.dpiScale});
     lights_.SetAdditiveGlow(geo.additiveGlow);
     if (resized) {
@@ -194,9 +204,12 @@ void Scene::Configure(const SceneGeometry& geo, const SimParams& params) {
         glints_.clear();
         driftBitmap_.Reset();
         driftOld_.Reset();
+        windowSnow_.ReleaseDeviceResources();
     }
     plowDwell_ = 0.0f;
     plowValid_ = false;
+    winPlowDwell_ = 0.0f;
+    winPlowValid_ = false;
     driftUploadAll_ = true;
     LayoutField();
     SetParams(params);
@@ -371,6 +384,7 @@ void Scene::SetParams(const SimParams& params) {
     if (kinds_.empty()) kinds_.push_back(FlakeKind::Soft);
 
     drift_.SetParams(DriftParamsNow());
+    windowSnow_.SetParams(params.windowSnow, params.windowDriftMaxDip, params.windowShake, params.windowDrawLip);
     scenery_.SetTrees(params.trees, params.treeAmount);
     scenery_.SetSnowmen(params.snowmen, params.snowmanAmount);
     scenery_.SetSnowDepth(SnowDepth());
@@ -533,8 +547,16 @@ void Scene::LandOnProp(Flake& f) {
     f.lifeMax = f.life = melts ? 0.15f : rng_.Range(0.35f, 0.7f) * (f.kind == FlakeKind::Dot ? 0.6f : 1.0f);
 }
 
-// Snow knocked or slid off the scenery falls as powder onto the drift, some of
-// it bursting into a soft puff.
+// A flake settling on a window top edge melts smoothly into the window drift.
+void Scene::LandOnWindow(Flake& f) {
+    f.landed = true;
+    const float s = geo_.dpiScale;
+    const bool melts = f.diameter > 6.5f * s || f.kind == FlakeKind::Soft;
+    f.lifeMax = f.life = melts ? 0.2f : rng_.Range(0.45f, 1.1f) * (f.kind == FlakeKind::Dot ? 0.6f : 1.0f);
+}
+
+// Snow knocked or slid off the scenery or shaken off windows falls as powder
+// onto lower windows or the drift, some of it bursting into a soft puff.
 void Scene::SpawnClumps() {
     const float s = geo_.dpiScale, ss = SceneryPx();
     for (const SnowClump& c : clumps_) {
@@ -548,7 +570,9 @@ void Scene::SpawnClumps() {
         p.maxLife = p.life = 4.0f;
         p.deposit = true;
         p.id = rng_.Next();
-        p.noCatch = 0.15f;
+        p.noCatch = 0.22f;
+        p.sourceWindowId = c.sourceWindowId;
+        p.depositScale = c.depositScale;
         particles_.push_back(p);
         if (rng_.Chance(0.3f) && particles_.size() < kMaxParticles) {
             Particle puff = p;
@@ -575,6 +599,7 @@ void Scene::Update(float dt, double time, const CursorState& cursor) {
     windNow_ = fieldWind_.empty() ? WindAt(params_, time) * geo_.dpiScale : fieldWind_[fieldWind_.size() / 2];
     ResizePopulation();
     scenery_.Update(dt, time, windNow_, drift_, clumps_);
+    windowSnow_.SyncLedges(windowLedges_, dt, clumps_);
     UpdateFlakes(dt, cursor);
     // (A pointer resting on a bare screen edge to bring up an auto-hide taskbar
     // leaves the props alone, as it leaves the drift.)
@@ -587,6 +612,7 @@ void Scene::Update(float dt, double time, const CursorState& cursor) {
     UpdatePlow(dt, cursor);
     UpdateParticles(dt);
     drift_.Update(dt, windNow_);
+    windowSnow_.Update(dt, windNow_);
     UpdateGlints(dt);
 }
 
@@ -595,6 +621,7 @@ void Scene::UpdateFlakes(float dt, const CursorState& cursor) {
     const float W = static_cast<float>(geo_.width);
     const float margin = 48.0f * s;
     const bool driftOn = drift_.Enabled();
+    const bool winSnowOn = windowSnow_.Enabled() && windowSnow_.Active();
     const bool propsOn = scenery_.Active();
     // On props built bigger a flake brings a little more snow, as on the drift (Land).
     const float propAmount = driftBoost_ * std::pow(scenery_.Scale(), 0.3f);
@@ -630,6 +657,18 @@ void Scene::UpdateFlakes(float dt, const CursorState& cursor) {
                 }
                 f.x = px;
                 f.y = py - f.diameter * 0.12f;
+            } else if (f.winPerch.windowId != 0) {
+                float wx, wy;
+                if (!windowSnow_.PerchPoint(f.winPerch, wx, wy)) {
+                    // Window closed, covered, moved away, or shook hard: flake falls again.
+                    f.landed = false;
+                    f.winPerch = WindowPerch{};
+                    f.vx = windNow_ * 0.2f;
+                    f.vy = 0.35f * f.fall;
+                    continue;
+                }
+                f.x = wx;
+                f.y = wy - f.diameter * 0.12f;
             } else {
                 f.y = geo_.groundY - drift_.HeightAt(f.x) - f.diameter * 0.12f;
             }
@@ -686,6 +725,12 @@ void Scene::UpdateFlakes(float dt, const CursorState& cursor) {
         else if (f.x > W + margin) f.x -= W + 2.0f * margin;
 
         float r = f.diameter * 0.5f;
+        // Flakes settling on top edges of non-maximized desktop windows.
+        if (winSnowOn && !f.background && f.vy > 0.0f &&
+            windowSnow_.CatchFlake(f.x, y0, f.y, r, f.diameter, driftBoost_, f.id, &f.winPerch)) {
+            LandOnWindow(f);
+            continue;
+        }
         // Flakes at the props' depth settle on the boughs and hats they come down on.
         if (propsOn && !f.background && f.z < kPropFront && f.vy > 0.0f &&
             f.y + r >= scenery_.Top() && scenery_.Catch(f.x, y0, f.y, r, propAmount, f.id, &f.perch)) {
@@ -717,9 +762,12 @@ void Scene::UpdatePlow(float dt, const CursorState& cursor) {
     // taskbar don't cut notches. A pointer resting on a bare screen edge
     // (auto-hide taskbar) never plows.
     const float ax = std::fabs(cursor.vx);
+    const bool horizSweep = params_.mouse && cursor.valid && ax >= 40.0f * s && std::fabs(cursor.vy) <= 0.5f * ax &&
+                            cursor.x >= 0.0f && cursor.x < static_cast<float>(geo_.width);
+
+    // 1. Taskbar drift plowing.
     float ceiling = 0.0f;  // cursor height above the ground line
-    bool sweep = params_.mouse && cursor.valid && geo_.plowable && drift_.Enabled() && ax >= 40.0f * s &&
-                 std::fabs(cursor.vy) <= 0.5f * ax && cursor.x >= 0.0f && cursor.x < static_cast<float>(geo_.width);
+    bool sweep = horizSweep && geo_.plowable && drift_.Enabled();
     if (sweep) {
         ceiling = geo_.groundY - cursor.y;
         // A drift built bigger reaches higher over the windows the overlay lies
@@ -732,54 +780,100 @@ void Scene::UpdatePlow(float dt, const CursorState& cursor) {
     if (!sweep) {
         plowDwell_ = 0.0f;
         plowValid_ = false;
+    } else {
+        plowDwell_ += dt;
+        if (!plowValid_) {
+            // The trench starts here if the sweep lasts.
+            plowX_ = cursor.x;
+            plowCeiling_ = ceiling;
+            plowValid_ = true;
+        } else if (plowDwell_ >= kPlowDwell) {
+            // Cut the whole span swept since the last cut in steps no wider than the
+            // scoop, so the trench is clean at any pointer speed and frame rate. The
+            // scoop and the powder it throws up go with the drift's size (ss), their
+            // flight with the air's (s).
+            const float ss = SceneryPx();
+            const float r = 8.0f * ss;
+            const float x0 = plowX_, c0 = plowCeiling_, span = cursor.x - x0;
+            const int n = std::max(1, static_cast<int>(std::ceil(std::fabs(span) / r)));
+            float removed = 0.0f;
+            for (int k = 0; k <= n; ++k) {
+                const float t = static_cast<float>(k) / static_cast<float>(n);
+                const float x = x0 + span * t;
+                removed += drift_.Plow(x - r, x + r, std::max(0.0f, Lerp(c0, ceiling, t)));
+            }
+            plowX_ = cursor.x;
+            plowCeiling_ = ceiling;
+
+            sprayBudget_ += removed;
+            const float perParticle = 10.0f * ss * ss;
+            const float vx = Clamp(cursor.vx, -900.0f * s, 900.0f * s);
+            const float dir = vx > 0.0f ? 1.0f : -1.0f;
+            while (sprayBudget_ > perParticle && particles_.size() < kMaxParticles) {
+                sprayBudget_ -= perParticle;
+                const float t = rng_.Float();  // spread along the swept span
+                Particle p;
+                p.x = x0 + span * t + rng_.Range(-r, r);
+                p.y = geo_.groundY - std::max(0.0f, Lerp(c0, ceiling, t)) - rng_.Range(0.0f, 4.0f * ss);
+                p.vx = vx * rng_.Range(0.25f, 0.6f) + dir * rng_.Range(10.0f, 60.0f) * s;
+                p.vy = -rng_.Range(60.0f, 220.0f) * s;
+                p.d = rng_.Range(1.6f, 3.4f) * ss;
+                p.maxLife = p.life = 4.0f;
+                p.deposit = true;
+                p.id = rng_.Next();
+                particles_.push_back(p);
+            }
+            if (particles_.size() >= kMaxParticles) sprayBudget_ = 0.0f;
+        }
+    }
+
+    // 2. Window drift plowing (only strictly above window top edges, never titlebar drags).
+    if (!horizSweep || !windowSnow_.Enabled() || !windowSnow_.Active()) {
+        winPlowDwell_ = 0.0f;
+        winPlowValid_ = false;
         return;
     }
-    plowDwell_ += dt;
-    if (!plowValid_) {
-        // The trench starts here if the sweep lasts.
-        plowX_ = cursor.x;
-        plowCeiling_ = ceiling;
-        plowValid_ = true;
+    winPlowDwell_ += dt;
+    if (!winPlowValid_) {
+        winPlowX_ = cursor.x;
+        winPlowValid_ = true;
         return;
     }
-    if (plowDwell_ < kPlowDwell) return;
+    if (winPlowDwell_ < kPlowDwell) return;
 
-    // Cut the whole span swept since the last cut in steps no wider than the
-    // scoop, so the trench is clean at any pointer speed and frame rate. The
-    // scoop and the powder it throws up go with the drift's size (ss), their
-    // flight with the air's (s).
-    const float ss = SceneryPx();
-    const float r = 8.0f * ss;
-    const float x0 = plowX_, c0 = plowCeiling_, span = cursor.x - x0;
-    const int n = std::max(1, static_cast<int>(std::ceil(std::fabs(span) / r)));
-    float removed = 0.0f;
-    for (int k = 0; k <= n; ++k) {
-        const float t = static_cast<float>(k) / static_cast<float>(n);
-        const float x = x0 + span * t;
-        removed += drift_.Plow(x - r, x + r, std::max(0.0f, Lerp(c0, ceiling, t)));
+    const float wr = 8.0f * s;
+    const float wx0 = winPlowX_, wspan = cursor.x - wx0;
+    const int wn = std::max(1, static_cast<int>(std::ceil(std::fabs(wspan) / wr)));
+    float wRemoved = 0.0f;
+    float ledgeTop = cursor.y;
+    for (int k = 0; k <= wn; ++k) {
+        const float t = static_cast<float>(k) / static_cast<float>(wn);
+        const float x = wx0 + wspan * t;
+        wRemoved += windowSnow_.Plow(x - wr, x + wr, cursor.y, ledgeTop);
     }
-    plowX_ = cursor.x;
-    plowCeiling_ = ceiling;
-
-    sprayBudget_ += removed;
-    const float perParticle = 10.0f * ss * ss;
-    const float vx = Clamp(cursor.vx, -900.0f * s, 900.0f * s);
-    const float dir = vx > 0.0f ? 1.0f : -1.0f;
-    while (sprayBudget_ > perParticle && particles_.size() < kMaxParticles) {
-        sprayBudget_ -= perParticle;
-        const float t = rng_.Float();  // spread along the swept span
-        Particle p;
-        p.x = x0 + span * t + rng_.Range(-r, r);
-        p.y = geo_.groundY - std::max(0.0f, Lerp(c0, ceiling, t)) - rng_.Range(0.0f, 4.0f * ss);
-        p.vx = vx * rng_.Range(0.25f, 0.6f) + dir * rng_.Range(10.0f, 60.0f) * s;
-        p.vy = -rng_.Range(60.0f, 220.0f) * s;
-        p.d = rng_.Range(1.6f, 3.4f) * ss;
-        p.maxLife = p.life = 4.0f;
-        p.deposit = true;
-        p.id = rng_.Next();
-        particles_.push_back(p);
+    winPlowX_ = cursor.x;
+    if (wRemoved > 0.0f) {
+        winSprayBudget_ += wRemoved;
+        const float perP = 10.0f * s * s;
+        const float vx = Clamp(cursor.vx, -900.0f * s, 900.0f * s);
+        const float dir = vx > 0.0f ? 1.0f : -1.0f;
+        while (winSprayBudget_ > perP && particles_.size() < kMaxParticles) {
+            winSprayBudget_ -= perP;
+            const float t = rng_.Float();
+            Particle p;
+            p.x = wx0 + wspan * t + rng_.Range(-wr, wr);
+            p.y = std::min(cursor.y, ledgeTop) - rng_.Range(0.0f, 3.0f * s);
+            p.vx = vx * rng_.Range(0.25f, 0.6f) + dir * rng_.Range(10.0f, 60.0f) * s;
+            p.vy = -rng_.Range(50.0f, 190.0f) * s;
+            p.d = rng_.Range(1.6f, 3.2f) * s;
+            p.maxLife = p.life = 4.0f;
+            p.deposit = true;
+            p.noCatch = 0.18f;
+            p.id = rng_.Next();
+            particles_.push_back(p);
+        }
+        if (particles_.size() >= kMaxParticles) winSprayBudget_ = 0.0f;
     }
-    if (particles_.size() >= kMaxParticles) sprayBudget_ = 0.0f;
 }
 
 void Scene::UpdateParticles(float dt) {
@@ -788,6 +882,7 @@ void Scene::UpdateParticles(float dt) {
     const float drag = std::exp(-dt * 1.6f);
     const float W = static_cast<float>(geo_.width);
     const bool propsOn = scenery_.Active();
+    const bool winSnowOn = windowSnow_.Enabled() && windowSnow_.Active();
     for (Particle& p : particles_) {
         if (p.puff) {
             // Drifts, slows and fades; never settles.
@@ -805,9 +900,12 @@ void Scene::UpdateParticles(float dt) {
         p.x += p.vx * dt;
         p.y += p.vy * dt;
         p.life -= dt;
-        // Snow coming down on a bough stays there.
+        // Snow coming down on a lower window or a bough stays there.
         if (p.noCatch > 0.0f) {
             p.noCatch -= dt;
+        } else if (winSnowOn && p.deposit && p.vy > 0.0f && windowSnow_.CatchParticle(p.x, y0, p.y, p.d, p.sourceWindowId, p.depositScale)) {
+            p.life = 0.0f;
+            continue;
         } else if (propsOn && p.deposit && p.vy > 0.0f && p.y >= scenery_.Top() &&
                    scenery_.Catch(p.x, y0, p.y, 0.5f * p.d, 1.0f, p.id, nullptr)) {
             p.life = 0.0f;
@@ -817,7 +915,7 @@ void Scene::UpdateParticles(float dt) {
         // returns to it); past the ends it vanishes behind the taskbar.
         if (p.x >= 0.0f && p.x < W) {
             if (p.vy > 0.0f && p.y >= geo_.groundY - drift_.HeightAt(p.x)) {
-                if (p.deposit) drift_.Deposit(p.x, p.d, 1.0f);
+                if (p.deposit) drift_.Deposit(p.x, p.d, p.depositScale);
                 p.life = 0.0f;
             }
         } else if (p.y > geo_.groundY) {
@@ -833,7 +931,9 @@ void Scene::UpdateGlints(float dt) {
     for (Glint& g : glints_) g.life -= dt;
     glints_.erase(std::remove_if(glints_.begin(), glints_.end(), [](const Glint& g) { return g.life <= 0.0f; }),
                   glints_.end());
-    if (drift_.Empty()) return;
+    const bool hasDrift = !drift_.Empty();
+    const bool hasWin = windowSnow_.Active();
+    if (!hasDrift && !hasWin) return;
 
     // A few twinkles per second along the drift, proportional to its width (in
     // the drift's own DIPs: one built bigger has fewer, bigger glints).
@@ -842,19 +942,38 @@ void Scene::UpdateGlints(float dt) {
     if (glintTimer_ > 0.0f) return;
     float perSecond = 1.6f * static_cast<float>(geo_.width) / (1000.0f * ss);
     glintTimer_ = -std::log(std::max(rng_.Float(), 1e-4f)) / std::max(perSecond, 0.1f);
-    float x, h;
-    if (glints_.size() < 24 && drift_.RandomSurfacePoint(rng_, x, h) && h > 2.0f * ss) {
-        Glint g;
-        g.x = x;
-        g.maxLife = g.life = rng_.Range(0.5f, 1.3f);
-        g.size = rng_.Range(5.0f, 10.0f) * ss;
-        glints_.push_back(g);
+    if (glints_.size() >= 24) return;
+
+    if (hasDrift && (!hasWin || rng_.Chance(0.65f))) {
+        float x, h;
+        if (drift_.RandomSurfacePoint(rng_, x, h) && h > 2.0f * ss) {
+            Glint g;
+            g.x = x;
+            g.maxLife = g.life = rng_.Range(0.5f, 1.3f);
+            g.size = rng_.Range(5.0f, 10.0f) * ss;
+            glints_.push_back(g);
+            return;
+        }
+    }
+    if (hasWin) {
+        uint64_t wid = 0;
+        float lx = 0.0f, x = 0.0f, y = 0.0f;
+        if (windowSnow_.RandomSurfacePoint(rng_, wid, lx, x, y)) {
+            Glint g;
+            g.windowId = wid;
+            g.lx = lx;
+            g.x = x;
+            g.maxLife = g.life = rng_.Range(0.45f, 1.15f);
+            g.size = rng_.Range(4.0f, 8.0f) * geo_.dpiScale;
+            glints_.push_back(g);
+        }
     }
 }
 
 void Scene::ClearDrift(bool animated) {
     if (animated) drift_.MeltAway(2.0f);
     else drift_.Clear();
+    windowSnow_.Clear(animated);
     scenery_.ClearSnow(animated);
     for (Flake& f : flakes_)
         if (f.landed) f.life = std::min(f.life, 0.4f);
@@ -878,6 +997,7 @@ D2D1_COLOR_F Scene::Tint(const Flake& f) const {
 void Scene::ReleaseDeviceResources() {
     driftBitmap_.Reset();
     driftOld_.Reset();
+    windowSnow_.ReleaseDeviceResources();
     scenery_.ReleaseDeviceResources();
     lights_.ReleaseDeviceResources();
     batch_.Reset();
@@ -1030,6 +1150,7 @@ void Scene::Draw(ID2D1DeviceContext* dc, const FlakeAtlas& atlas) {
     if (!atlas.Ready()) return;
 
     const bool driftOn = drift_.Enabled();
+    const bool winSnow = windowSnow_.Active();
     const float W = static_cast<float>(geo_.width);
     const bool props = scenery_.Prepare(dc);
     const bool lit = lights_.Prepare(dc);
@@ -1049,9 +1170,9 @@ void Scene::Draw(ID2D1DeviceContext* dc, const FlakeAtlas& atlas) {
         if (GetFlakeTraits(f.kind).twinkles) a *= 0.6f + 0.4f * std::sin(f.twinkle);
         AddSprite(atlas, f.sprite, f.x, f.y, f.diameter, f.angle, WithAlpha(Tint(f), a), squash(f));
     };
-    // Falling flakes nearer than the distant ones pass in front of the props,
-    // and with accumulation land on the drift: they come later.
-    const bool nearLater = driftOn || props;
+    // Falling flakes nearer than the distant ones pass in front of the props and
+    // window drifts, and with accumulation land on the drift: they come later.
+    const bool nearLater = driftOn || props || winSnow;
 
     // 1. Distant flakes (and, with nothing to pass in front of, every flake)
     //    pass behind the ground line: clip them to the area above it.
@@ -1077,7 +1198,7 @@ void Scene::Draw(ID2D1DeviceContext* dc, const FlakeAtlas& atlas) {
         dc->PopAxisAlignedClip();
     }
 
-    // 3. The drift, and the snow heaped round the props' feet.
+    // 3. The taskbar drift, the snow heaped round the props' feet, and window drifts.
     DrawDrift(dc);
     if (props) {
         scenery_.EmitGround(scenerySprites_);
@@ -1086,10 +1207,13 @@ void Scene::Draw(ID2D1DeviceContext* dc, const FlakeAtlas& atlas) {
         FlushSprites(dc);
         dc->PopAxisAlignedClip();
     }
+    if (winSnow) {
+        windowSnow_.Draw(dc);
+    }
 
-    // Without accumulation the nearer flakes pass in front of the props, and
-    // still behind the ground line.
-    if (props && !driftOn) {
+    // Without taskbar accumulation the nearer flakes pass in front of the props
+    // and window drifts, and still behind the ground line.
+    if ((props || winSnow) && !driftOn) {
         for (const Flake& f : flakes_)
             if (!f.landed && !f.background) falling(f);
         dc->PushAxisAlignedClip(D2D1::RectF(0, 0, W, geo_.groundY), D2D1_ANTIALIAS_MODE_ALIASED);
@@ -1097,8 +1221,8 @@ void Scene::Draw(ID2D1DeviceContext* dc, const FlakeAtlas& atlas) {
         dc->PopAxisAlignedClip();
     }
 
-    // 4. Near flakes, landed flakes melting into the drift or on the boughs, and powder.
-    if (driftOn || !particles_.empty() || props) {
+    // 4. Near flakes, landed flakes melting into the drift/windows/boughs, and powder.
+    if (driftOn || !particles_.empty() || props || winSnow) {
         for (const Flake& f : flakes_) {
             if (!f.landed && (!driftOn || f.background)) continue;
             float a = f.alpha * f.born;
@@ -1106,7 +1230,8 @@ void Scene::Draw(ID2D1DeviceContext* dc, const FlakeAtlas& atlas) {
             if (f.landed) {
                 float t = Saturate(f.life / f.lifeMax);
                 a *= t * t * (3.0f - 2.0f * t);
-                d *= (0.8f + 0.2f * t) * (f.perch.kind >= 0 ? 0.6f : 1.0f);  // on a bough it sinks into the snow
+                const float landScale = f.perch.kind >= 0 ? 0.6f : (f.winPerch.windowId != 0 ? 0.75f : 1.0f);
+                d *= (0.8f + 0.2f * t) * landScale;
             } else if (GetFlakeTraits(f.kind).twinkles) {
                 a *= 0.6f + 0.4f * std::sin(f.twinkle);
             }
@@ -1143,14 +1268,21 @@ void Scene::Draw(ID2D1DeviceContext* dc, const FlakeAtlas& atlas) {
         FlushSprites(dc);
     }
 
-    // 6. Glints twinkling on the drift surface.
+    // 6. Glints twinkling on the drift and window drift surfaces.
     const int sparkle = FlakeAtlas::SpriteIndex(FlakeKind::Sparkle, 0);
     for (const Glint& g : glints_) {
         float t = 1.0f - g.life / g.maxLife;
         float env = std::sin(kPi * t);
         env *= env;
-        float y = geo_.groundY - drift_.HeightAt(g.x) + 1.5f * SceneryPx();
-        AddSprite(atlas, sparkle, g.x, y, g.size * (0.6f + 0.4f * env), t * 0.6f, WithAlpha({1, 1, 1, 1}, env));
+        float gx = g.x;
+        float gy = 0.0f;
+        if (g.windowId != 0) {
+            if (!windowSnow_.SurfacePoint(g.windowId, g.lx, gx, gy)) continue;
+            gy += 1.0f * geo_.dpiScale;
+        } else {
+            gy = geo_.groundY - drift_.HeightAt(g.x) + 1.5f * SceneryPx();
+        }
+        AddSprite(atlas, sparkle, gx, gy, g.size * (0.6f + 0.4f * env), t * 0.6f, WithAlpha({1, 1, 1, 1}, env));
     }
     FlushSprites(dc);
 

@@ -133,6 +133,24 @@ inline uint32_t PackPremul(Rgb c, float a) {
 
 int RoundPx(float v) { return std::max(1, static_cast<int>(v + 0.5f)); }
 
+// Coalesces a contiguous range of columns [a, b) from `heights` into chunked DriftDrops.
+void EmitRangeDrops(const std::vector<float>& heights, int a, int b, float scale, std::vector<DriftDrop>& out) {
+    const int step = std::max(4, RoundPx(10.0f * scale));
+    const float minVol = 1.2f * scale * scale;
+    for (int x0 = a; x0 < b; x0 += step) {
+        const int x1 = std::min(b, x0 + step);
+        float vol = 0.0f, wsum = 0.0f, peak = 0.0f;
+        for (int i = x0; i < x1; ++i) {
+            const float h = heights[static_cast<size_t>(i)];
+            if (h <= kVisibleMin) continue;
+            vol += h;
+            wsum += h * (static_cast<float>(i) + 0.5f);
+            peak = std::max(peak, h);
+        }
+        if (vol >= minVol) out.push_back({wsum / vol, peak * 0.7f, vol});
+    }
+}
+
 }  // namespace
 
 // ---------------------------------------------------------------------------
@@ -152,24 +170,9 @@ void Drift::Configure(int widthPx, const DriftParams& params) {
     SetParams(params);
 }
 
-void Drift::Resize(int widthPx) {
-    const int oldW = width_;
-    std::vector<float> old;
-    old.swap(height_);
+void Drift::InitBuffers(int widthPx) {
     width_ = widthPx;
     const size_t n = static_cast<size_t>(widthPx);
-    height_.assign(n, 0.0f);
-    if (oldW > 0 && widthPx > 0 && old.size() == static_cast<size_t>(oldW)) {
-        // Keep the snow, stretched to the new width.
-        float k = static_cast<float>(oldW) / static_cast<float>(widthPx);
-        for (int i = 0; i < widthPx; ++i) {
-            float src = Clamp((static_cast<float>(i) + 0.5f) * k - 0.5f, 0.0f, static_cast<float>(oldW - 1));
-            int j = static_cast<int>(src);
-            int j1 = std::min(j + 1, oldW - 1);
-            height_[static_cast<size_t>(i)] = Lerp(old[static_cast<size_t>(j)], old[static_cast<size_t>(j1)],
-                                                   src - static_cast<float>(j));
-        }
-    }
     smooth_.assign(n, 0.0f);
     scratch_.assign(n + 1, 0.0f);
     work_.assign(n + 1, 0.0f);
@@ -205,6 +208,58 @@ void Drift::Resize(int widthPx) {
     MarkAllDirty();
 }
 
+void Drift::Resize(int widthPx) {
+    const int oldW = width_;
+    std::vector<float> old;
+    old.swap(height_);
+    height_.assign(static_cast<size_t>(widthPx), 0.0f);
+    if (oldW > 0 && widthPx > 0 && old.size() == static_cast<size_t>(oldW)) {
+        // Keep the snow, stretched to the new width.
+        float k = static_cast<float>(oldW) / static_cast<float>(widthPx);
+        for (int i = 0; i < widthPx; ++i) {
+            float src = Clamp((static_cast<float>(i) + 0.5f) * k - 0.5f, 0.0f, static_cast<float>(oldW - 1));
+            int j = static_cast<int>(src);
+            int j1 = std::min(j + 1, oldW - 1);
+            height_[static_cast<size_t>(i)] = Lerp(old[static_cast<size_t>(j)], old[static_cast<size_t>(j1)],
+                                                   src - static_cast<float>(j));
+        }
+    }
+    InitBuffers(widthPx);
+}
+
+void Drift::ResizeKeep(int widthPx, int oldLeftOffsetPx, std::vector<DriftDrop>* dropped) {
+    widthPx = std::max(widthPx, 0);
+    if (widthPx == width_ && oldLeftOffsetPx == 0) return;
+    const int oldW = width_;
+    std::vector<float> old;
+    old.swap(height_);
+    height_.assign(static_cast<size_t>(widthPx), 0.0f);
+    if (oldW > 0 && old.size() == static_cast<size_t>(oldW)) {
+        // Columns trimmed off the left end.
+        const int leftCut = Clamp(-oldLeftOffsetPx, 0, oldW);
+        if (dropped && leftCut > 0) EmitRangeDrops(old, 0, leftCut, params_.dpiScale, *dropped);
+        // Columns kept in the overlap.
+        const int keepEnd = Clamp(widthPx - oldLeftOffsetPx, leftCut, oldW);
+        for (int i = leftCut; i < keepEnd; ++i) {
+            const int ni = i + oldLeftOffsetPx;
+            if (ni >= 0 && ni < widthPx) height_[static_cast<size_t>(ni)] = old[static_cast<size_t>(i)];
+        }
+        // Columns trimmed off the right end.
+        if (dropped && keepEnd < oldW) EmitRangeDrops(old, keepEnd, oldW, params_.dpiScale, *dropped);
+    }
+    InitBuffers(widthPx);
+    if (widthPx > 0) {
+        ComputeStaticFields();
+        RefreshFields(0, width_);
+        FieldStatistics();
+        MapFields(0, width_);
+        NormalizeCatch();
+        fieldsValid_ = true;
+        Derive();
+    }
+    UpdateLayout();
+}
+
 void Drift::SetParams(const DriftParams& in) {
     DriftParams p = in;
     if (IsNan(p.maxHeight) || p.maxHeight <= 0.0f) p.maxHeight = 0.0f;
@@ -217,6 +272,7 @@ void Drift::SetParams(const DriftParams& in) {
     const bool fieldsChanged = !fieldsValid_ || p.dpiScale != params_.dpiScale ||
                                p.screenScale != params_.screenScale || p.leftOpen != params_.leftOpen ||
                                p.rightOpen != params_.rightOpen;
+    const bool lipChanged = p.drawLip != params_.drawLip;
     // The scenery size or the screen's DPI changed under a drift that has been
     // set up (it has a cap): its snow is rescaled below.
     const bool rescale = p.dpiScale != params_.dpiScale && capHeight_ > 0.0f;
@@ -235,6 +291,8 @@ void Drift::SetParams(const DriftParams& in) {
         av1_ = width_;
         chg0_ = 0;
         chg1_ = width_;
+        MarkAllDirty();
+    } else if (lipChanged && width_ > 0) {
         MarkAllDirty();
     }
     if (rescale) {
@@ -396,7 +454,8 @@ void Drift::UpdateLayout() {
         const int need = static_cast<int>(std::ceil(std::max(params_.maxHeight, capHeight_))) + kTopMarginPx;
         const int spare = groundRow_ - need;
         ground = spare >= 0 && spare < 2 * q ? groundRow_ : (need + q - 1) / q * q;
-        tex = ground + static_cast<int>(std::ceil((kLipMax + kShadowLen) * HangScale())) + 2;
+        const int below = params_.drawLip ? static_cast<int>(std::ceil((kLipMax + kShadowLen) * HangScale())) + 2 : 0;
+        tex = ground + below;
     }
     if (ground == groundRow_ && tex == texHeight_) return;
     // While a lowered cap eases down or the pile melts away, keep the current
@@ -602,6 +661,113 @@ float Drift::Plow(float x0, float x1, float ceiling) {
         Derive();  // so HeightAt sees the cut right away
     }
     return removed;
+}
+
+float Drift::Shake(float intensity, float dirX, float dt, std::vector<DriftDrop>& dropped) {
+    if (width_ <= 0 || Empty() || IsNan(intensity) || intensity <= 0.0f || dt <= 0.0f) return 0.0f;
+    dt = std::min(dt, 0.1f);
+    dirX = Clamp(dirX, -1.0f, 1.0f);
+    const float s = params_.dpiScale;
+    const int W = width_;
+    float totalRemoved = 0.0f;
+    int lo = W, hi = -1;
+
+    // 1. Subtle inertial sloshing: only during vigorous shaking, never piling above capHeight_.
+    const float absDir = std::fabs(dirX);
+    if (absDir > 0.18f && intensity > 0.35f && W >= 2) {
+        const float slosh = Clamp(intensity * absDir * dt * 0.14f, 0.0f, 0.06f);
+        if (slosh > 0.002f) {
+            const int step = dirX > 0.0f ? 1 : -1;
+            const int edge = step > 0 ? W - 1 : 0;
+            const bool edgeOpen = step > 0 ? params_.rightOpen : params_.leftOpen;
+            if (edgeOpen && height_[static_cast<size_t>(edge)] > kVisibleMin) {
+                const float spill = height_[static_cast<size_t>(edge)] * std::min(slosh * 2.0f, 0.35f);
+                if (spill > 0.1f * s) {
+                    height_[static_cast<size_t>(edge)] -= spill;
+                    totalRemoved += spill;
+                    dropped.push_back({static_cast<float>(edge) + 0.5f, height_[static_cast<size_t>(edge)] + spill * 0.5f,
+                                       spill * 1.5f});
+                    lo = std::min(lo, edge);
+                    hi = std::max(hi, edge);
+                }
+            }
+            // Sweep opposite to flow so mass shifts cleanly without piling into unnatural walls.
+            for (int i = (step > 0 ? W - 2 : 1); step > 0 ? (i >= 0) : (i < W); i -= step) {
+                float& src = height_[static_cast<size_t>(i)];
+                if (src <= kVisibleMin) continue;
+                float& dst = height_[static_cast<size_t>(i + step)];
+                const float room = std::max(0.0f, capHeight_ - dst);
+                const float move = std::min(room, src * slosh * SmoothStep(0.5f * s, 5.0f * s, src));
+                if (move > 1e-4f) {
+                    src -= move;
+                    dst += move;
+                    lo = std::min(lo, std::min(i, i + step));
+                    hi = std::max(hi, std::max(i, i + step));
+                }
+            }
+        }
+    }
+
+    // 2. Clump detachment: taller crests and edges break away first in natural
+    // uneven chunks; sustained hard shaking clears the remaining crust too.
+    const int chunk = std::max(4, RoundPx(9.0f * s));
+    const int peakR = RoundPx(kPeakRadius * s);
+    const int offset = rng_.Int(0, chunk - 1);
+    const float minVol = 1.4f * s * s;
+    const float thinClear = 0.65f * s;
+    const float invW = 1.0f / static_cast<float>(std::max(W, 1));
+    for (int x0 = -offset; x0 < W; x0 += chunk) {
+        const int a = std::max(x0, 0);
+        const int b = std::min(x0 + chunk, W);
+        if (b <= a) continue;
+        float sumH = 0.0f, peakH = 0.0f;
+        for (int i = a; i < b; ++i) {
+            const float h = height_[static_cast<size_t>(i)];
+            sumH += h;
+            peakH = std::max(peakH, h);
+        }
+        if (peakH <= kVisibleMin) continue;
+        const int mid = (a + b) / 2;
+        const float avgH = sumH / static_cast<float>(b - a);
+        const float wide = WideAverage(mid, peakR);
+        const float crest = Saturate((avgH - wide) / std::max(2.0f * s, 0.35f * wide + s));
+        // Exposed tall crests shed fastest; even thin snow lets go under strong shaking.
+        const float tallFactor = SmoothStep(0.25f * s, 5.5f * s, avgH);
+        const float baseGrip = Lerp(0.35f + 0.35f * Saturate(intensity * 0.25f), 1.0f, tallFactor);
+        // Snow near the trailing edge (in `dirX`) breaks away slightly more easily.
+        const float normX = static_cast<float>(mid) * invW;  // 0..1
+        const float edgeSide = dirX > 0.0f ? normX : (dirX < 0.0f ? 1.0f - normX : 0.5f);
+        const float edgeBoost = 1.0f + 0.35f * absDir * SmoothStep(0.55f, 1.0f, edgeSide);
+        const float cohesion = rng_.Range(0.45f, 1.55f);
+        const float frac = Clamp(intensity * dt * baseGrip * (0.55f + 0.55f * crest) * edgeBoost * cohesion, 0.0f, 0.55f);
+        if (frac <= 0.004f) continue;
+
+        float vol = 0.0f, wsum = 0.0f;
+        for (int i = a; i < b; ++i) {
+            float& h = height_[static_cast<size_t>(i)];
+            if (h <= kVisibleMin) continue;
+            float dh = h * frac;
+            if (h - dh < thinClear && intensity > 2.2f) dh = h;  // vigorous shaking clears thin residue
+            h = std::max(0.0f, h - dh);
+            vol += dh;
+            wsum += dh * (static_cast<float>(i) + 0.5f);
+            lo = std::min(lo, i);
+            hi = std::max(hi, i);
+        }
+        totalRemoved += vol;
+        if (vol >= minVol) dropped.push_back({wsum / vol, peakH * 0.85f, vol});
+    }
+
+    if (hi >= lo) {
+        Touch(lo, hi + 1, true);
+        Derive();
+    }
+    return totalRemoved;
+}
+
+void Drift::ReleaseAll(std::vector<DriftDrop>& dropped) {
+    if (width_ > 0 && !Empty()) EmitRangeDrops(height_, 0, width_, params_.dpiScale, dropped);
+    Clear();
 }
 
 void Drift::Clear() {
@@ -1081,7 +1247,7 @@ void Drift::ShadeRange(int x0, int x1) {
         colS_[u] = h >= kVisibleMin ? h : 0.0f;
         colWide_[u] = WideAverage(i, aoR);
         float pres = SmoothStep(1.5f * s, 12.0f * s, WideAverage(i, lipR));
-        colLip_[u] = lipMax * pres * lipF_[static_cast<size_t>(i)];
+        colLip_[u] = params_.drawLip ? lipMax * pres * lipF_[static_cast<size_t>(i)] : 0.0f;
     }
 
     // Light from the upper left (unit vector in the profile plane).
@@ -1099,7 +1265,7 @@ void Drift::ShadeRange(int x0, int x1) {
         const float wide = colWide_[k];
         const float lipC = colLip_[k];
         const float lipL = 0.5f * (colLip_[k - 1] + lipC), lipR2 = 0.5f * (lipC + colLip_[k + 1]);
-        const float shadowA = kShadowAlpha * SmoothStep(0.3f * s, 8.0f * s, wide);
+        const float shadowA = params_.drawLip ? kShadowAlpha * SmoothStep(0.3f * s, 8.0f * s, wide) : 0.0f;
 
         if (hi <= 0.0f && shadowA <= 0.002f && lipC <= 0.0f) {
             for (int r = 0; r < rows; ++r) px[static_cast<size_t>(r) * static_cast<size_t>(W)] = 0u;
@@ -1151,30 +1317,34 @@ void Drift::ShadeRange(int x0, int x1) {
         }
 
         // Below the ground line: the lip drooping over the edge, and its shadow.
-        for (int r = ground; r < rows; ++r) {
-            const float yd = static_cast<float>(r - ground);  // row top, px below ground
-            float lipCov = 0.0f;
-            if (lipC > 0.0f || lipL > 0.0f || lipR2 > 0.0f)
-                lipCov = 0.5f * (EdgeCoverage(lipL - yd, lipC - yd) + EdgeCoverage(lipC - yd, lipR2 - yd));
-            const float yc = yd + 0.5f;
-            float t = (yc - 0.5f * lipC) / (shadowLen + 0.5f * lipC);
-            float sh = t <= 0.0f ? shadowA : (t >= 1.0f ? 0.0f : shadowA * (1.0f - t) * (1.0f - t));
-            if (lipCov <= 0.0f) {
-                px[static_cast<size_t>(r) * static_cast<size_t>(W)] = sh > 0.0f ? PackPremul(kShadow, sh) : 0u;
-                continue;
+        if (!params_.drawLip) {
+            for (int r = ground; r < rows; ++r) px[static_cast<size_t>(r) * static_cast<size_t>(W)] = 0u;
+        } else {
+            for (int r = ground; r < rows; ++r) {
+                const float yd = static_cast<float>(r - ground);  // row top, px below ground
+                float lipCov = 0.0f;
+                if (lipC > 0.0f || lipL > 0.0f || lipR2 > 0.0f)
+                    lipCov = 0.5f * (EdgeCoverage(lipL - yd, lipC - yd) + EdgeCoverage(lipC - yd, lipR2 - yd));
+                const float yc = yd + 0.5f;
+                float t = (yc - 0.5f * lipC) / (shadowLen + 0.5f * lipC);
+                float sh = t <= 0.0f ? shadowA : (t >= 1.0f ? 0.0f : shadowA * (1.0f - t) * (1.0f - t));
+                if (lipCov <= 0.0f) {
+                    px[static_cast<size_t>(r) * static_cast<size_t>(W)] = sh > 0.0f ? PackPremul(kShadow, sh) : 0u;
+                    continue;
+                }
+                const float d = (S + yc) * invS;
+                const float depthT = d / (d + 8.0f);
+                const float ao = thick * Saturate(0.6f * depthT + dip * (0.3f + 0.6f * depthT));
+                Rgb c = SnowColor(kFrontLight * (1.0f - 0.32f * ao));
+                c = Mix(c, kUnder, SmoothStep(0.15f, 1.0f, yc / std::max(lipC, 0.5f)));
+                // Lip over shadow, premultiplied.
+                const float aOut = lipCov + sh * (1.0f - lipCov);
+                const float inv = 1.0f / aOut;
+                Rgb o = {(c.r * lipCov + kShadow.r * sh * (1.0f - lipCov)) * inv,
+                         (c.g * lipCov + kShadow.g * sh * (1.0f - lipCov)) * inv,
+                         (c.b * lipCov + kShadow.b * sh * (1.0f - lipCov)) * inv};
+                px[static_cast<size_t>(r) * static_cast<size_t>(W)] = PackPremul(o, aOut);
             }
-            const float d = (S + yc) * invS;
-            const float depthT = d / (d + 8.0f);
-            const float ao = thick * Saturate(0.6f * depthT + dip * (0.3f + 0.6f * depthT));
-            Rgb c = SnowColor(kFrontLight * (1.0f - 0.32f * ao));
-            c = Mix(c, kUnder, SmoothStep(0.15f, 1.0f, yc / std::max(lipC, 0.5f)));
-            // Lip over shadow, premultiplied.
-            const float aOut = lipCov + sh * (1.0f - lipCov);
-            const float inv = 1.0f / aOut;
-            Rgb o = {(c.r * lipCov + kShadow.r * sh * (1.0f - lipCov)) * inv,
-                     (c.g * lipCov + kShadow.g * sh * (1.0f - lipCov)) * inv,
-                     (c.b * lipCov + kShadow.b * sh * (1.0f - lipCov)) * inv};
-            px[static_cast<size_t>(r) * static_cast<size_t>(W)] = PackPremul(o, aOut);
         }
         shadedS_[static_cast<size_t>(x)] = smooth_[static_cast<size_t>(x)];
     }

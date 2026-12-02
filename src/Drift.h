@@ -1,10 +1,11 @@
-// Snow drift that accumulates on a ledge (the top edge of the taskbar).
+// Snow drift that accumulates on a ledge (the top edge of the taskbar, or of a
+// desktop window).
 //
 // The pile is a 1D heightfield with one column per physical pixel. Landed
 // flakes deposit volume, steep slopes avalanche (angle of repose), wind
 // scours exposed crests and drops snow in the lee, and a slow melt keeps it
 // from filling up evenly. The surface is shaded on the CPU into a
-// premultiplied BGRA strip that the renderer draws over the taskbar edge.
+// premultiplied BGRA strip that the renderer draws over the ledge.
 #pragma once
 
 #include "Common.h"
@@ -17,6 +18,14 @@ struct DriftParams {
     float screenScale = 1.0f;  // the screen's own px per DIP (the wind; how far the lip hangs over the taskbar)
     bool leftOpen = true;      // snow can slide off the left end
     bool rightOpen = true;     // snow can slide off the right end
+    bool drawLip = true;       // overhanging lip and soft shadow below the ground line
+};
+
+// A chunk of snow detached from a drift (by shaking, resizing or removing the ledge).
+struct DriftDrop {
+    float x = 0.0f;       // column position in drift-local px
+    float h = 0.0f;       // height above ground where it detached (px)
+    float volume = 0.0f;  // removed cross-sectional area (px^2)
 };
 
 class Drift {
@@ -26,6 +35,11 @@ public:
     void Configure(int widthPx, const DriftParams& params);
     void SetParams(const DriftParams& params);
     const DriftParams& Params() const { return params_; }
+
+    // Resizes the drift while preserving snow at its physical column positions
+    // (old column `i` moves to `i + oldLeftOffsetPx`). Snow trimmed off either
+    // end is reported in `dropped` with `x` in the OLD drift's coordinates.
+    void ResizeKeep(int widthPx, int oldLeftOffsetPx, std::vector<DriftDrop>* dropped = nullptr);
 
     int Width() const { return width_; }
     bool Enabled() const { return params_.maxHeight > 0.0f; }
@@ -42,6 +56,14 @@ public:
     // Cuts snow above `ceiling` (px above ground) in columns [x0, x1).
     // Returns the removed area in px^2 so the caller can spawn spray.
     float Plow(float x0, float x1, float ceiling);
+
+    // Shakes loose snow from exposed crests and sloshes it toward `dirX` (-1..1).
+    // Detached chunks are appended to `dropped` (x in drift-local px). Returns
+    // total removed area in px^2.
+    float Shake(float intensity, float dirX, float dt, std::vector<DriftDrop>& dropped);
+
+    // Releases all snow into `dropped` clumps and clears the drift.
+    void ReleaseAll(std::vector<DriftDrop>& dropped);
 
     // Advances settling, avalanching, wind transport and melt.
     // wind is the current wind speed in the screen's px/s (positive = blowing right).
@@ -79,6 +101,7 @@ private:
     static constexpr int kMeltBlock = 64;   // melt is applied one block at a time (px)
 
     void Resize(int widthPx);
+    void InitBuffers(int widthPx);
     void MarkDirty(int x0, int x1);
     void MarkAllDirty();
     // Heights changed in [x0, x1). `steep`: the change may leave slopes past repose.
